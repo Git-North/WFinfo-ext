@@ -87,8 +87,13 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
   `errorBlockHtml` (code, name, title, description, what to do, crash
   report). The dashboard's own failures carry a code in the JSON (`code`)
   and the HTML error page: DSH-001 (scan command not started), SCN-002
-  (409, a scan is running), SCN-003 (timeout); the request catch-all shows
-  a generated GEN- code. Take codes only from `errors/catalog.json`.
+  (409, a scan is running), SCN-003 (timeout), DSH-002 (the scan command
+  failed without a code; else its own code, `failureCode`); the request
+  catch-all shows a generated GEN- code whose site is the first
+  `dashboard/src` stack frame. The dashboard writes no crash report: that
+  page points at the console, which gets the stack with the home folder as
+  `~`. A record's GEN- code shows the record's `ErrorName`. Take codes only
+  from `errors/catalog.json`.
 - Pages use GOV.UK Frontend classes only; bespoke styles are prefixed `wf-`.
 - All user/file-derived text is HTML-escaped before interpolation
   (`src/lib/html.ts`).

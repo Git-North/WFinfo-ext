@@ -40,7 +40,8 @@ what to do. An error without an entry gets a generated code (see below).
   (no line numbers). Code = `GEN-` + 6 lower-case hex digits of
   `(hash >> 8) & 0xFFFFFF`; name = `words[hash % 64]`. Every implementation
   must reproduce `generated.testVectors`.
-- Crash reports (any unhandled error, and any GEN- code) go to
+- Crash reports (any unhandled error, and any GEN- code of the runner; the
+  dashboard writes none and logs the stack to its console) go to
   `<app dir>/crash-reports/crash-<yyyy-MM-dd_HH.mm.ss>-<component>.txt`, like
   Minecraft Java. Layout: a `---- WFInfo-ext Crash Report ----` header, an
   optional one-line quip, `Time:`, `Description:` (code, name, title), the

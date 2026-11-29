@@ -68,6 +68,33 @@ export function generated(input: string): ErrorEntry {
 }
 
 /**
+ * Where in dashboard/src an error was thrown: `<file>.<function>` of the first
+ * such stack frame, without line numbers, so an edit elsewhere keeps the code.
+ * [Claude Sonnet 5.5, 2026-11-30]
+ */
+export function dashboardSite(stack: string | undefined): string {
+  const frame =
+    /^\s*at (?:(?:async )?([^(\n]+?) \()?(?:async )?file:\/\/[^\n]*?\/dashboard\/src\/([^:\n]+):\d+:\d+\)?$/m
+      .exec(stack ?? "");
+  return frame ? `${frame[2]}.${frame[1] ?? "anonymous"}` : "dashboard.handler";
+}
+
+/**
+ * The generated entry of an error caught by the dashboard itself. Its action
+ * names the console: the dashboard writes no crash report.
+ * [Claude Sonnet 5.5, 2026-11-30]
+ */
+export function dashboardFailure(err: unknown): ErrorEntry {
+  const name = err instanceof Error ? err.name : typeof err;
+  const site = dashboardSite(err instanceof Error ? err.stack : undefined);
+  return {
+    ...generated(`${name}|${site}`),
+    action:
+      "Look at the dashboard's console output and report the code with it.",
+  };
+}
+
+/**
  * The entry for a code: the catalog entry, a generic GEN- entry (the name is
  * not recoverable from the code), or null for an empty or unknown code.
  */

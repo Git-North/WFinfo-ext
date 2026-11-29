@@ -81,7 +81,7 @@ import {
 } from "./lib/overlay.ts";
 import { failureCode, Scanner } from "./lib/scanner.ts";
 import { listenAddresses, ownHostNames, serveOn } from "./lib/listen.ts";
-import { generated } from "./lib/errors.ts";
+import { dashboardFailure } from "./lib/errors.ts";
 import { defaultScanCommand, macHelperPath } from "./lib/platform.ts";
 import { apiSettings, readSettings, settingsRoute } from "./lib/settings.ts";
 import {
@@ -1013,11 +1013,17 @@ async function handler(
 
     return html(notFoundPageHtml());
   } catch (err) {
-    console.error(
-      `request failed: ${path} — ${err instanceof Error ? err.message : err}`,
+    const failure = dashboardFailure(err);
+    // The stack goes to the console, with the home folder as "~".
+    // [Claude Sonnet 5.5, 2026-11-30]
+    const detail = String(
+      err instanceof Error ? err.stack ?? err.message : err,
     );
-    const failure = generated(
-      `${err instanceof Error ? err.name : typeof err}|dashboard.handler`,
+    const home = Deno.env.get("HOME");
+    console.error(
+      `request failed: ${path} — ${failure.code}: ${
+        home ? detail.replaceAll(home, "~") : detail
+      }`,
     );
     return html(
       errorPageHtml(
