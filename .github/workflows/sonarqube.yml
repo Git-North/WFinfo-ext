@@ -63,8 +63,12 @@ env:
 jobs:
   # Chooses the analysis runner. runs-on cannot read repository files, so this
   # job looks for the macOS port's Swift package first: with a Package.swift
-  # under headless/, the analysis runs on macos-15 (the port's build needs
-  # macOS); otherwise on ubuntu-latest.
+  # under headless/, the analysis runs on macos-26 (the port's build and its
+  # tests need macOS); otherwise on ubuntu-latest.
+  # Not macos-15: there a wfinfo-mac call in the first Swift test gave no answer
+  # for 29 minutes (run 46074547996), while CI on macos-26 ran the whole Swift
+  # suite for the same commit in 36 s. The cause is not known yet; ci.yml keeps
+  # a best-effort macos-15 job that names the call.
   runner:
     name: Choose runner
     runs-on: ubuntu-latest
@@ -80,7 +84,7 @@ jobs:
         id: pick
         run: |
           if find headless -name Package.swift -not -path '*/.build/*' | grep -q .; then
-            label=macos-15
+            label=macos-26
           else
             label=ubuntu-latest
           fi
