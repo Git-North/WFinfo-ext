@@ -91,13 +91,49 @@ namespace WFInfo.Headless.Tests
             Assert.Single(seen.History.Select(r => (string)r["ScanId"]).Distinct());
         }
 
+        // Rule 2 and 3: as many names, a closer or an equal or worse match.
         [MacSandboxFact]
-        public async Task Other_names_of_the_same_count_replace_the_record()
+        public async Task A_closer_match_of_as_many_names_replaces_the_record()
         {
-            var seen = await Watch(Without("forma"), Without("volt"));
+            var seen = await Watch(Misspelled(), Without(null));
 
-            Assert.Contains("Forma Blueprint", Parts(seen.Latest));
             Assert.Equal(3, seen.History.Length);
+            Assert.Equal(RewardScreen.Parts, Parts(seen.Latest));
+        }
+
+        [MacSandboxTheory]
+        [InlineData("worse")]
+        [InlineData("other names, same distance")]
+        public async Task A_tie_or_a_worse_match_keeps_the_first(string result)
+        {
+            JObject first = result == "worse" ? Without(null) : Without("forma");
+            JObject extra = result == "worse" ? Misspelled() : Without("volt");
+
+            var seen = await Watch(first, extra);
+
+            Assert.Equal(1, seen.LiveAccurate);
+            Assert.Equal(2, seen.History.Length);
+        }
+
+        [Theory]
+        [InlineData(4, 9, 3, 0, true)]
+        [InlineData(3, 0, 4, 9, false)]
+        [InlineData(3, 1, 3, 2, true)]
+        [InlineData(3, 2, 3, 2, false)]
+        [InlineData(3, 3, 3, 2, false)]
+        [InlineData(0, 0, 0, 0, false)]
+        public void The_reliability_rule(int names, int distance, int heldNames, int heldDistance, bool wins)
+        {
+            Assert.Equal(wins, ScanRunner.MoreReliable(names, distance, heldNames, heldDistance));
+        }
+
+        /// <summary>The real reading with one letter of "Forma" read as a digit: the same name, a distance of 1 more.</summary>
+        private JObject Misspelled()
+        {
+            JObject reading = Without(null);
+            foreach (JToken line in reading["lines"])
+                line["text"] = ((string)line["text"]).Replace("orma", "0rma").Replace("ORMA", "0RMA");
+            return reading;
         }
 
         [MacSandboxTheory]

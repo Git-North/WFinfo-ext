@@ -62,6 +62,12 @@ namespace WFInfo.MacOS
         public sealed class Attempt
         {
             public List<string> Parts { get; } = new List<string>();
+
+            /// <summary>
+            /// The matcher's edit distances of the matched names, added up: lower
+            /// is a closer match. [Claude Sonnet 5.5, 2026-11-30]
+            /// </summary>
+            public int MatchDistance { get; set; }
             public string Error { get; set; }
 
             /// <summary>
@@ -258,8 +264,12 @@ namespace WFInfo.MacOS
 
             foreach (JToken slot in layout["slots"] as JArray ?? new JArray())
             {
-                string name = MatchSlot(slot["candidates"]?.Values<string>() ?? Array.Empty<string>());
-                if (name != null) attempt.Parts.Add(name);
+                string name = MatchSlot(slot["candidates"]?.Values<string>() ?? Array.Empty<string>(), out int matchDistance);
+                if (name != null)
+                {
+                    attempt.Parts.Add(name);
+                    attempt.MatchDistance += matchDistance;
+                }
             }
 
             return attempt;
@@ -371,8 +381,9 @@ namespace WFInfo.MacOS
         /// WFInfo's distance threshold, or null. Same checks as WFInfo's reward
         /// pipeline (OCR.ProcessRewardScreenForTest).
         /// </summary>
-        private static string MatchSlot(IEnumerable<string> candidates)
+        private static string MatchSlot(IEnumerable<string> candidates, out int matchDistance)
         {
+            matchDistance = 0;
             // Candidates come best first: the whole name (wrapped lines
             // joined), then shorter prefixes. Take the first one that matches
             // within WFInfo's threshold. Picking the lowest distance over all
@@ -384,6 +395,7 @@ namespace WFInfo.MacOS
                 string name = Main.dataBase.GetPartName(candidate, out int distance, true, out _);
                 if (distance == 9999 || string.IsNullOrEmpty(name)) continue;
                 if (distance > MaxDistance(candidate.Length)) continue;
+                matchDistance = distance;
                 return name;
             }
             return null;

@@ -212,11 +212,12 @@ code type-checks without WPF/WinForms/Win32.
   shows fewer parts than the fast one. Manual scans (`Trigger: "manual"`)
   read once, accurate (`Stage: "single"`), unless `--two-pass`. Linux and
   `--ocr tesseract` read once.
-- Extra pass (watch, macOS Vision, live capture): after the deep record, one
-  more accurate read of a NEW capture of the winning target, same `ScanId`,
+- Second screenshot (watch, macOS Vision, live capture): after the in-depth
+  pass of the first, one accurate read of a NEW capture of the winning target, same `ScanId`,
   `Stage: "deep"`. Skipped after 12 s from the trigger, or when the log already
-  shows the screen end (`ScanWatcher.ScreenEndSeen`). It publishes only with
-  more parts, or as many with other names; else nothing changes (no record,
+  shows the screen end (`ScanWatcher.ScreenEndSeen`). It publishes only when
+  more reliable (`MoreReliable`): more matched names, or as many with a lower
+  total edit distance; a tie keeps the earlier record. Else nothing changes (no record,
   notice or stale mark; failures are only logged) and its capture is deleted.
   Pin and notification follow the new-names rules.
 - Price wait (`ScanRunner.PriceAsync`): a watch record waits at most 1 s

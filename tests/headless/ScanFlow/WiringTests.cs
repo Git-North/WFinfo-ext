@@ -173,6 +173,35 @@ namespace WFInfo.Headless.Tests
             Assert.Equal(new[] { "unpin" }, plugin.Plugin.Sent);
         }
 
+        // The second screenshot replaces the record with the same names read
+        // better: if this fails, one reward screen sends two pins.
+        // [Claude Sonnet 5.5, 2026-11-30]
+        [MacWatchFact]
+        public async Task A_better_second_screenshot_with_the_same_names_sends_no_second_pin()
+        {
+            Settings(notifications: false, overlayPin: true);
+            var misspelled = (JObject)_screen.Reading.DeepClone();
+            foreach (JToken line in misspelled["lines"])
+                line["text"] = ((string)line["text"]).Replace("orma", "0rma").Replace("ORMA", "0RMA");
+            using var fake = new FakeCaptureHelper();
+            fake.Answer("fast", misspelled, withLines: true);
+            fake.Answer("file", misspelled, withLines: true);
+            foreach (string display in new[] { "display-1", "display-2" })
+                fake.Answer(display, _screen.Reading, withLines: true);
+            using var plugin = new PluginSocket();
+            string log = _dir.Write("wf/EE.log", "");
+            using var watch = new WatchProcess(fake.Path, plugin.Path, log);
+            await watch.Ready();
+
+            File.AppendAllText(log, RewardLine);
+            await Until(() => Directory.Exists(ScanPaths.ScansDir) &&
+                Directory.GetFiles(ScanPaths.ScansDir, "scan-*.json").Length == 3,
+                "the second screenshot's record", () => watch.Output);
+            Assert.Equal(0, await watch.Signal("TERM")); // the exit waits for the pin calls
+
+            Assert.Equal(1, plugin.Plugin.Count("pin"));
+        }
+
         [MacWatchFact]
         public async Task A_watch_for_one_scan_does_not_pin()
         {

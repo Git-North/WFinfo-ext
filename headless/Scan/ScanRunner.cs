@@ -491,7 +491,9 @@ namespace WFInfo.Scan
                 // Nothing to fall back on: the deep failure is the result.
                 SetError(deepRecord, deep);
                 TryDelete(fast.Accepted.SavedPng);
-                return Complete(deepRecord, watch, notify);
+                int failedExit = Complete(deepRecord, watch, notify);
+                if (deepRecord.Trigger != TriggerWatch || fast.File != null) return failedExit;
+                return await RunSecondCaptureAsync(newRecord, fast, deep, deepRecord, failedExit, startedUtc, watch, notify).ConfigureAwait(false);
             }
             if (deep.Error != null)
             {
@@ -524,7 +526,7 @@ namespace WFInfo.Scan
             bool notifyDeep = notify && (fastRecord == null || ScanNews.FoundNewNames(fastRecord, deepRecord));
             int exit = Complete(deepRecord, watch, notifyDeep);
             if (deepRecord.Trigger != TriggerWatch || fast.File != null) return exit;
-            return await RunExtraPassAsync(newRecord, fast, deepRecord, exit, startedUtc, watch, notify).ConfigureAwait(false);
+            return await RunSecondCaptureAsync(newRecord, fast, chosen, deepRecord, exit, startedUtc, watch, notify).ConfigureAwait(false);
         }
 
         /// <summary>True once the log shows that the reward screen ended; set by the watch.</summary>
@@ -536,15 +538,26 @@ namespace WFInfo.Scan
         internal static TimeSpan DefaultExtraPassDeadline => TimeSpan.FromSeconds(12);
 
         /// <summary>
-        /// One more accurate read, of a new capture, after the deep record: the
-        /// same picture would read the same, and names can appear late. Once, no
-        /// retry. It replaces the record only with more parts, or as many with
-        /// other names. Anything else changes nothing: no record, notice or stale
-        /// mark, because the reward screen may be gone by now. That is also why
-        /// every failure here is only logged. [Claude Sonnet 5.5, 2026-11-30]
+        /// Whether a second read is more reliable than the one held, by what the
+        /// scanner already measures: more names matched to real items; on a tie
+        /// the lower total edit distance of the matches; else the earlier one
+        /// stays, so the page does not flicker. A failed or empty read has no
+        /// names, so it never wins. [Claude Sonnet 5.5, 2026-11-30]
         /// </summary>
-        private async Task<int> RunExtraPassAsync(Func<string, ScanResult> newRecord, Selection fast,
-            ScanResult deepRecord, int exit, DateTime startedUtc, Stopwatch watch, bool notify)
+        internal static bool MoreReliable(int names, int distance, int heldNames, int heldDistance) =>
+            names > heldNames || (names == heldNames && names > 0 && distance < heldDistance);
+
+        /// <summary>
+        /// An automatic scan's second screenshot: one accurate read of a new
+        /// capture, right after the in-depth pass of the first (the same picture
+        /// would read the same, and names can appear late). Once, no retry. Only
+        /// a more reliable read changes anything; otherwise there is no record,
+        /// notice or stale mark, because the reward screen may be gone by now.
+        /// That is also why every failure here is only logged.
+        /// [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        private async Task<int> RunSecondCaptureAsync(Func<string, ScanResult> newRecord, Selection fast,
+            VisionRewardScan.Attempt held, ScanResult shown, int exit, DateTime startedUtc, Stopwatch watch, bool notify)
         {
             if (DateTime.UtcNow - startedUtc >= ExtraPassDeadline || ScreenEndSeen?.Invoke() == true) return exit;
             VisionRewardScan.Attempt extra = null;
@@ -552,24 +565,22 @@ namespace WFInfo.Scan
             {
                 var timer = Stopwatch.StartNew();
                 extra = _visionLayout.Run(fast.Candidate.Output, fast.Candidate.Window, null, NextCapturePath);
-                Main.AddLog($"Extra pass: {extra.Parts.Count} parts in {timer.ElapsedMilliseconds} ms{(extra.Error == null ? "" : ", failed: " + extra.Error)}");
-                if (extra.Error != null || extra.Parts.Count == 0) return exit;
+                Main.AddLog($"Second capture: {extra.Parts.Count} names, distance {extra.MatchDistance} " +
+                    $"(held: {held.Parts.Count}, {held.MatchDistance}), {timer.ElapsedMilliseconds} ms" +
+                    (extra.Error == null ? "" : ", failed: " + extra.Error));
+                if (extra.Error != null ||
+                    !MoreReliable(extra.Parts.Count, extra.MatchDistance, held.Parts.Count, held.MatchDistance))
+                    return exit;
 
                 ScanResult record = newRecord(StageDeep);
                 FillVision(record, fast, extra);
-                record.Choices = extra.Parts.Select(part => new ScanChoice { Part = part }).ToList();
-                int read = deepRecord.Choices.Count;
-                if (extra.Parts.Count < read ||
-                    (extra.Parts.Count == read && !ScanNews.FoundNewNames(deepRecord, record)))
-                    return exit;
-
                 record.ScreenshotPath = MoveToScreenshot(extra.SavedPng);
                 await PriceAsync(record, extra.Parts).ConfigureAwait(false);
-                return Complete(record, watch, notify && ScanNews.FoundNewNames(deepRecord, record));
+                return Complete(record, watch, notify && ScanNews.FoundNewNames(shown, record));
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
-                Main.AddLog("Extra pass failed: " + ex.Message);
+                Main.AddLog("Second capture failed: " + ex.Message);
                 return exit;
             }
             finally
