@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using WFInfo.Scan;
+using WFInfo.Headless.Tests;
 using Xunit;
 
 namespace WFInfo.Tests.ScanPasses
@@ -56,24 +59,44 @@ namespace WFInfo.Tests.ScanPasses
             return (process.ExitCode, output);
         }
 
-        [Fact]
+        /// <summary>
+        /// The market databases and a price cache for exactly the three parts
+        /// on the synthetic screen: no real data and no network.
+        /// </summary>
+        private static void WriteFixtures(string appDir)
+        {
+            var items = new JObject();
+            var data = new JObject();
+            var names = new JObject();
+            var prices = new Dictionary<string, CachedPrice>(StringComparer.Ordinal);
+            string now = ScanPaths.Iso(DateTime.UtcNow);
+            int id = 0;
+            foreach (string part in new[] { "Volt Prime Blueprint", "Forma Blueprint", "Akstiletto Prime Barrel" })
+            {
+                string slug = part.ToLowerInvariant().Replace(' ', '_');
+                items["fixture" + id++] = part + "|" + slug + "|" + part;
+                data[part] = new JObject { ["plat"] = "5", ["volume"] = "1", ["ducats"] = 15 };
+                names[part] = part;
+                prices[slug] = new CachedPrice { Plat = 5, Volume = 1, FetchedAt = now };
+            }
+            File.WriteAllText(Path.Combine(appDir, "market_items.json"), items.ToString());
+            File.WriteAllText(Path.Combine(appDir, "market_data.json"), data.ToString());
+            File.WriteAllText(Path.Combine(appDir, "name_data.json"), names.ToString());
+            File.WriteAllText(Path.Combine(appDir, "price_cache.json"),
+                JsonConvert.SerializeObject(new PriceCacheFile { Prices = prices }));
+        }
+
+        [MacFact]
         public void FastThenDeepWithOneScanId()
         {
             string bin = HeadlessOut();
-            if (!OperatingSystem.IsMacOS() || bin == null || !File.Exists(Path.Combine(bin, "wfinfo-mac"))) return;
+            Assert.True(bin != null && File.Exists(Path.Combine(bin, "wfinfo-mac")), "build headless first");
 
-            string realAppDir = ScanPaths.AppDir;
+            // The runner gets HOME on a temp root, so it never sees the real app dir.
             string appDir = Path.Combine(_root, "Library", "Application Support", "WFInfo");
-            // Guard: never write into the user's real app dir.
-            Assert.NotEqual(Path.GetFullPath(realAppDir), Path.GetFullPath(appDir));
             Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), Path.GetFullPath(appDir), StringComparison.Ordinal);
             Directory.CreateDirectory(appDir);
-            foreach (string name in new[] { "market_items.json", "market_data.json", "name_data.json", "price_cache.json" })
-            {
-                string source = Path.Combine(realAppDir, name);
-                if (!File.Exists(source)) return; // no market DBs on this machine: nothing to match against
-                File.Copy(source, Path.Combine(appDir, name));
-            }
+            WriteFixtures(appDir);
 
             string png = Path.Combine(_root, "synth.png");
             var synth = Run(Path.Combine(bin, "wfinfo-mac"), new[]
