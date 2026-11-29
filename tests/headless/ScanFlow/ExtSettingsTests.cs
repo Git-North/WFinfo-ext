@@ -157,6 +157,7 @@ namespace WFInfoExt.Tests.Settings
         [InlineData("true")]
         [InlineData("null")]
         [InlineData("{\"version\":2,\"notifications\":true}")]
+        [InlineData("{\"version\":1.0000000001,\"notifications\":true}")]
         [InlineData("{\"version\":\"1\",\"notifications\":true}")]
         [InlineData("{\"version\":1,\"notifications\":\"true\"}")]
         [InlineData("{\"version\":1,\"notifications\":true,\"overlayPin\":1}")]

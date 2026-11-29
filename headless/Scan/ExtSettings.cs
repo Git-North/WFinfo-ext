@@ -144,8 +144,10 @@ namespace WFInfo.Scan
                 case JTokenType.Integer:
                     return version.Value<long>() == CurrentVersion;
                 case JTokenType.Float:
-                    // JSON has one number type: 1.0 is the same value as 1.
-                    return version.Value<double>().Equals(CurrentVersion);
+                    // JSON has one number type: 1.0 is the same value as 1. The
+                    // match is exact on purpose (the dashboard compares with ===):
+                    // a version is an identifier, not a measurement.
+                    return version.Value<double>().CompareTo(CurrentVersion) == 0;
                 default:
                     return false;
             }

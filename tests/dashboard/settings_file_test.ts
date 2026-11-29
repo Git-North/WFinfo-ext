@@ -190,5 +190,6 @@ Deno.test("the guard refuses the real app dir", () => {
     refused = true;
   }
   assertTrue(refused);
-  guardNotRealAppDir("/tmp/x/WFInfo", ["/home/u/.config/WFInfo"]);
+  // A made-up path: the guard only compares strings, nothing is created.
+  guardNotRealAppDir("/srv/sandbox/WFInfo", ["/home/u/.config/WFInfo"]);
 });
