@@ -213,6 +213,7 @@ namespace WFInfo.Scan
             var acceptedParts = new List<string>();
             string acceptedTheme = null;
             double acceptedThemeWeight = 0;
+            Exception acceptedFailure = null;
 
             // The game announces a reward screen before the panel is on screen
             // (the EE.log watcher keys on the announcement), so a triggered scan
@@ -256,7 +257,7 @@ namespace WFInfo.Scan
                         continue;
                     }
 
-                    List<string> parts = RecognizeParts(bitmap, out string themeUsed, out double themeWeight);
+                    List<string> parts = RecognizeParts(bitmap, out string themeUsed, out double themeWeight, out Exception ocrFailure);
                     if (acceptedImage == null || parts.Count > acceptedParts.Count)
                     {
                         acceptedImage?.Dispose();
@@ -272,6 +273,7 @@ namespace WFInfo.Scan
                         acceptedParts = parts;
                         acceptedTheme = themeUsed;
                         acceptedThemeWeight = themeWeight;
+                        acceptedFailure = ocrFailure;
                     }
                     else
                     {
@@ -305,6 +307,14 @@ namespace WFInfo.Scan
                     ? StorePng(acceptedPng)
                     : StoreScreenshot(acceptedPath) ?? acceptedPath;
                 await PriceAsync(result, acceptedParts).ConfigureAwait(false);
+                // A SYS- code for a missing library, else a GEN- code with a
+                // report. Not OCR-001: that code means Apple Vision.
+                // [Claude Sonnet 5.5, 2026-11-30]
+                if (acceptedParts.Count == 0 && acceptedFailure != null)
+                {
+                    Exception cause = acceptedFailure.GetBaseException();
+                    SetError(result, cause.Message, null, cause);
+                }
 
                 acceptedImage.Dispose();
                 if (acceptedIsTemporary) TryDelete(acceptedPath);
@@ -832,51 +842,65 @@ namespace WFInfo.Scan
         /// attempt therefore retries once per theme before giving up. `--theme`
         /// pins the theme and skips the probe (and the retries).
         /// </summary>
-        private List<string> RecognizeParts(Bitmap image, out string themeUsed, out double themeWeight)
+        /// <summary>What reading one image with several themes gave.</summary>
+        internal sealed record ThemeRead(List<string> Parts, WFtheme Theme, int Tries, Exception Failure);
+
+        /// <summary>
+        /// Tries the pinned theme, or the detected one (read(null)) and then the
+        /// other candidates until one gives parts. Failure is the first exception,
+        /// set only when every try threw: one clean try means "nothing found",
+        /// because a wrong theme's filter may throw on a normal screen (how often
+        /// is not known). [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        internal static ThemeRead TryThemes(Func<WFtheme?, List<string>> read, WFtheme detected,
+            WFtheme? pinned, IEnumerable<WFtheme> candidates)
         {
-            WFtheme detected = OCR.GetThemeWeighted(out themeWeight, image);
-            themeUsed = detected.ToString();
-
-            if (_options.Theme != null && _options.Theme != WFtheme.AUTO)
+            var tries = pinned != null
+                ? new List<WFtheme?> { pinned }
+                : new List<WFtheme?> { null }
+                    .Concat(candidates.Where(theme => theme != detected).Select(theme => (WFtheme?)theme)).ToList();
+            Exception first = null;
+            int threw = 0, count = 0;
+            foreach (WFtheme? theme in tries)
             {
-                themeUsed = _options.Theme.Value.ToString();
-                _settings.ThemeSelection = _options.Theme.Value;
-                List<string> pinned = ExtractParts(image);
-                _settings.ThemeSelection = WFtheme.AUTO;
-                return pinned;
-            }
-
-            List<string> parts = ExtractParts(image);
-            if (parts.Count > 0) return parts;
-
-            foreach (WFtheme theme in ScanOptions.ThemeCandidates())
-            {
-                if (theme == detected) continue;
-
-                _settings.ThemeSelection = theme;
-                List<string> attempt = ExtractParts(image);
-                if (attempt.Count > 0)
+                count++;
+                try
                 {
-                    themeUsed = theme.ToString();
-                    parts = attempt;
-                    break;
+                    List<string> parts = read(theme);
+                    if (parts.Count > 0) return new ThemeRead(parts, theme ?? detected, count, null);
+                }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    Main.AddLog("Reward extraction failed: " + ex);
+                    first ??= ex;
+                    threw++;
                 }
             }
-
-            _settings.ThemeSelection = WFtheme.AUTO;
-            return parts;
+            return new ThemeRead(new List<string>(), pinned ?? detected, count, threw == count ? first : null);
         }
 
-        private List<string> ExtractParts(Bitmap image)
+        // WFInfo's own extraction on one image. Its ProcessRewardScreenForTest
+        // catches extraction errors itself (and a missing engine) and answers
+        // empty: those stay "nothing found" (RequireEngines covers the engine).
+        // [Claude Sonnet 5.5, 2026-11-30]
+        private List<string> RecognizeParts(Bitmap image, out string themeUsed, out double themeWeight, out Exception failure)
         {
+            WFtheme detected = OCR.GetThemeWeighted(out themeWeight, image);
+            WFtheme? pinned = _options.Theme != null && _options.Theme != WFtheme.AUTO ? _options.Theme : null;
             try
             {
-                return OCR.ProcessRewardScreenForTest(image, _window) ?? new List<string>();
+                ThemeRead read = TryThemes(theme =>
+                {
+                    _settings.ThemeSelection = theme ?? WFtheme.AUTO;
+                    return OCR.ProcessRewardScreenForTest(image, _window) ?? new List<string>();
+                }, detected, pinned, ScanOptions.ThemeCandidates());
+                themeUsed = read.Theme.ToString();
+                failure = read.Failure;
+                return read.Parts;
             }
-            catch (Exception ex)
+            finally
             {
-                Main.AddLog("Reward extraction failed: " + ex);
-                return new List<string>();
+                _settings.ThemeSelection = WFtheme.AUTO;
             }
         }
 
