@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Channels;
@@ -50,6 +52,28 @@ namespace WFInfo.Scan
         private readonly TextWriter _out;
         private readonly Action _screenEnded;
 
+        // Phrases read and not yet handled, in log order.
+        private readonly Queue<string> _pending = new Queue<string>();
+        private LogTail _tail;
+
+        // Only trigger phrases come back: the rest of EE.log stays inside LogTail.
+        private void ReadPending()
+        {
+            foreach (string phrase in _tail.ReadNewMatches(EeLog.MatchWatchLine)) _pending.Enqueue(phrase);
+        }
+
+        /// <summary>
+        /// Whether the log shows a screen end that is not handled yet. The running
+        /// scan asks this, because the loop does not read while it waits for the
+        /// scan; the phrases stay queued for the loop. Call it only from that scan.
+        /// [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        public bool ScreenEndSeen()
+        {
+            ReadPending();
+            return _pending.Any(phrase => EeLog.MatchRewardEnd(phrase) != null);
+        }
+
         /// <param name="screenEnded">Called when EE.log shows the reward screen ended; may be null.</param>
         public ScanWatcher(string logPath, ScanOptions options, Func<Task<int>> scan, TextWriter output,
             Action screenEnded = null)
@@ -67,7 +91,7 @@ namespace WFInfo.Scan
         /// </summary>
         public async Task<int> RunAsync(CancellationToken cancellation)
         {
-            var tail = new LogTail(_logPath);
+            _tail = new LogTail(_logPath);
             DateTime lastScanUtc = DateTime.MinValue;
             int lastExit = 0;
 
@@ -83,9 +107,10 @@ namespace WFInfo.Scan
             {
                 while (!cancellation.IsCancellationRequested)
                 {
-                    // Only trigger phrases come back: the rest of EE.log stays inside LogTail.
-                    foreach (string trigger in tail.ReadNewMatches(EeLog.MatchWatchLine))
+                    ReadPending();
+                    while (_pending.Count > 0)
                     {
+                        string trigger = _pending.Dequeue();
                         if (EeLog.MatchRewardEnd(trigger) != null)
                         {
                             _screenEnded?.Invoke();

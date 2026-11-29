@@ -366,6 +366,7 @@ namespace WFInfo.Scan
                         selection.Accepted = attempt;
                         selection.Target = file ?? candidate.Label;
                         selection.File = file;
+                        selection.Candidate = candidate;
                         acceptedIndex = index;
                     }
                     else
@@ -521,7 +522,60 @@ namespace WFInfo.Scan
             // One notification per new answer: the deep record only notifies
             // when it reads other names than the fast record did.
             bool notifyDeep = notify && (fastRecord == null || ScanNews.FoundNewNames(fastRecord, deepRecord));
-            return Complete(deepRecord, watch, notifyDeep);
+            int exit = Complete(deepRecord, watch, notifyDeep);
+            if (deepRecord.Trigger != TriggerWatch || fast.File != null) return exit;
+            return await RunExtraPassAsync(newRecord, fast, deepRecord, exit, startedUtc, watch, notify).ConfigureAwait(false);
+        }
+
+        /// <summary>True once the log shows that the reward screen ended; set by the watch.</summary>
+        public Func<bool> ScreenEndSeen { get; set; }
+
+        // How long after the trigger the extra pass may still start. Internal and
+        // settable for tests. [Claude Sonnet 5.5, 2026-11-30]
+        internal static TimeSpan ExtraPassDeadline { get; set; } = DefaultExtraPassDeadline;
+        internal static TimeSpan DefaultExtraPassDeadline => TimeSpan.FromSeconds(12);
+
+        /// <summary>
+        /// One more accurate read, of a new capture, after the deep record: the
+        /// same picture would read the same, and names can appear late. Once, no
+        /// retry. It replaces the record only with more parts, or as many with
+        /// other names. Anything else changes nothing: no record, notice or stale
+        /// mark, because the reward screen may be gone by now. That is also why
+        /// every failure here is only logged. [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        private async Task<int> RunExtraPassAsync(Func<string, ScanResult> newRecord, Selection fast,
+            ScanResult deepRecord, int exit, DateTime startedUtc, Stopwatch watch, bool notify)
+        {
+            if (DateTime.UtcNow - startedUtc >= ExtraPassDeadline || ScreenEndSeen?.Invoke() == true) return exit;
+            VisionRewardScan.Attempt extra = null;
+            try
+            {
+                var timer = Stopwatch.StartNew();
+                extra = _visionLayout.Run(fast.Candidate.Output, fast.Candidate.Window, null, NextCapturePath);
+                Main.AddLog($"Extra pass: {extra.Parts.Count} parts in {timer.ElapsedMilliseconds} ms{(extra.Error == null ? "" : ", failed: " + extra.Error)}");
+                if (extra.Error != null || extra.Parts.Count == 0) return exit;
+
+                ScanResult record = newRecord(StageDeep);
+                FillVision(record, fast, extra);
+                record.Choices = extra.Parts.Select(part => new ScanChoice { Part = part }).ToList();
+                int read = deepRecord.Choices.Count;
+                if (extra.Parts.Count < read ||
+                    (extra.Parts.Count == read && !ScanNews.FoundNewNames(deepRecord, record)))
+                    return exit;
+
+                record.ScreenshotPath = MoveToScreenshot(extra.SavedPng);
+                await PriceAsync(record, extra.Parts).ConfigureAwait(false);
+                return Complete(record, watch, notify && ScanNews.FoundNewNames(deepRecord, record));
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                Main.AddLog("Extra pass failed: " + ex.Message);
+                return exit;
+            }
+            finally
+            {
+                TryDelete(extra?.SavedPng); // gone already when it won
+            }
         }
 
         /// <summary>Copies the capture facts of a Vision attempt into a record.</summary>
@@ -1166,6 +1220,9 @@ namespace WFInfo.Scan
         {
             public VisionRewardScan.Attempt Accepted { get; set; }
             public string Target { get; set; }
+
+            /// <summary>What gave the accepted attempt.</summary>
+            public CaptureCandidate Candidate { get; set; }
 
             /// <summary>The --file path when the candidate was a file, else null.</summary>
             public string File { get; set; }

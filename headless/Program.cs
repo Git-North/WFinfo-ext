@@ -416,6 +416,7 @@ namespace WFInfo
             {
                 var watcher = new ScanWatcher(logPath, options, runner.RunWatchAsync, Console.Out,
                     autoPin == null ? null : autoPin.OnRewardScreenEnded);
+                runner.ScreenEndSeen = watcher.ScreenEndSeen;
                 return await watcher.RunAsync(cancellation.Token).ConfigureAwait(false);
             }
             finally

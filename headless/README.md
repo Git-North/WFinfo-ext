@@ -299,6 +299,11 @@ tries the watcher again every 10 s. Measured delay from the log line to the
 trigger: about 28 ms on macOS (FSEvents) and 6–17 ms on Linux (inotify); the
 earlier 250 ms poll took about 208 ms on Linux.
 
+On macOS an automatic scan then reads one new capture once more, in depth,
+to catch names that appear late. It changes the answer only when it reads more
+parts, or as many with other names. It is skipped when the reward screen has
+ended or 12 s have passed.
+
 ### WFInfo-ext settings
 
 `<app dir>/wfinfo-ext-settings.json` holds two switches, both off by default:

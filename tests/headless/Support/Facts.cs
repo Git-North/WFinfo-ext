@@ -54,4 +54,10 @@ namespace WFInfo.Headless.Tests
     {
         public MacSandboxFactAttribute() => Skip = Needs.Mac ?? Needs.Sandbox;
     }
+
+    /// <summary><see cref="MacSandboxFactAttribute"/> for a theory. [Claude Sonnet 5.5, 2026-11-30]</summary>
+    public sealed class MacSandboxTheoryAttribute : TheoryAttribute
+    {
+        public MacSandboxTheoryAttribute() => Skip = Needs.Mac ?? Needs.Sandbox;
+    }
 }

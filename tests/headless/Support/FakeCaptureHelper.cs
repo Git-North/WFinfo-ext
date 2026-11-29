@@ -49,6 +49,7 @@ namespace WFInfo.Headless.Tests
                     if [ -n "$window" ]; then key=window-$window; else key=display-$display; fi
                     if [ -f "$fix/fail" ]; then echo "wfinfo-mac: $(cat "$fix/fail")" >&2; exit 1; fi
                     if [ -n "$file" ] && [ -z "$fast" ] && [ -f "$fix/fail-file" ]; then echo "wfinfo-mac: $(cat "$fix/fail-file")" >&2; exit 1; fi
+                    if [ -z "$file" ] && [ -z "$fast" ] && [ -f "$fix/fail-live" ]; then echo "wfinfo-mac: $(cat "$fix/fail-live")" >&2; exit 1; fi
                     if [ -n "$save" ]; then printf 'capture of %s' "$key" > "$save"; fi
                     if [ -n "$save" ] && [ -f "$fix/fail-after-save" ]; then echo "wfinfo-mac: $(cat "$fix/fail-after-save")" >&2; exit 1; fi
                     if [ -n "$fast" ] && [ -f "$fix/fast.json" ]; then key=fast; elif [ -n "$file" ] && [ -z "$fast" ] && [ -f "$fix/file.json" ]; then key=file; fi
