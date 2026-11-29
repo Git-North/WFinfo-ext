@@ -219,6 +219,21 @@ namespace WFInfo.Headless.Tests
             AssertNoLeftovers();
         }
 
+        // Fails if an ArgumentException from inside a scan escapes again: in a
+        // watch that ends the watch. Why a NUL in --file: Path.GetFullPath throws
+        // exactly that in the running scan, with no test seam. [Claude Sonnet 5.5, 2026-11-29]
+        [MacSandboxFact]
+        public async Task An_argument_error_inside_a_scan_is_a_coded_record()
+        {
+            (int exit, JObject record, string output) = await Scan("--file", "a\0b.png", "--ui-scale", "0.9");
+
+            Assert.True(exit == 1, output);
+            Assert.StartsWith("GEN-", (string)record["ErrorCode"]);
+            // The record's path has the home folder as ~, so only its name is compared.
+            Assert.Equal(Path.GetFileName((string)record["CrashReport"]),
+                Path.GetFileName(Assert.Single(Directory.GetFiles(Path.Combine(Sandbox.AppDir, "crash-reports")))));
+        }
+
         [MacSandboxFact]
         public async Task A_triggered_scan_captures_again_until_the_panel_is_there()
         {

@@ -146,11 +146,12 @@ namespace WFInfo.Scan
                 if (!twoPass) return await RunVisionSingleAsync(NewRecord(StageSingle), startedUtc, watch, notify).ConfigureAwait(false);
                 return await RunVisionPassesAsync(NewRecord, startedUtc, watch, notify).ConfigureAwait(false);
             }
-            catch (Exception ex) when (!(ex is ArgumentException))
+            catch (Exception ex)
             {
-                // An unexpected failure still leaves a record with a code (a
-                // generated one, with a crash report). Bad options (an
-                // ArgumentException) stay a fatal CLI error, as before.
+                // Any unexpected failure leaves a record with a code (a generated
+                // one, with a crash report), so a watch goes on. Why no exception
+                // type is let through: bad options are all refused by
+                // ScanOptions.Parse, before a runner exists. [Claude Sonnet 5.5, 2026-11-29]
                 ScanResult failed = NewRecord(twoPass ? StageDeep : StageSingle);
                 SetError(failed, ex.Message, null, ex);
                 return Complete(failed, watch, notify);
@@ -641,9 +642,6 @@ namespace WFInfo.Scan
 
             string directory = Path.Combine(Path.GetTempPath(), "wfinfo-scan-" + Environment.ProcessId);
             Directory.CreateDirectory(directory);
-
-            if (!string.IsNullOrEmpty(_options.Window))
-                throw new ArgumentException("--window is a macOS window id; on Linux use --region \"X,Y WxH\"");
 
             if (!string.IsNullOrEmpty(_options.Region))
             {

@@ -220,6 +220,10 @@ namespace WFInfo.Scan
             // macOS captures a window by id, not by a layout region (ScreenCaptureKit).
             if (OperatingSystem.IsMacOS() && options.Region != null)
                 throw new ScanFailure("CAP-006", "--region is Linux-only; on macOS use --window <id> or --output <display id>");
+            // Checked here, with the other options: inside a scan it would only be
+            // one failed record per trigger. [Claude Sonnet 5.5, 2026-11-29]
+            if (!OperatingSystem.IsMacOS() && options.Window != null)
+                throw new ArgumentException("--window is a macOS window id; on Linux use --region \"X,Y WxH\"");
 
             return options;
         }
