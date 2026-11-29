@@ -59,6 +59,24 @@ namespace WFInfo.Scan
             return false;
         }
 
+        /// <summary>
+        /// From a `list` answer: whether <paramref name="window"/> is pinned, or
+        /// null when the list does not name it (not open).
+        /// [Claude Sonnet 5.5, 2026-11-29]
+        /// </summary>
+        public bool? Pinned(string window)
+        {
+            if (!(Reply?["windows"] is JArray windows)) return null;
+            foreach (JToken item in windows)
+            {
+                if (item is JObject entry
+                    && entry["window"]?.ToString() == window
+                    && entry["pinned"]?.Type == JTokenType.Boolean)
+                    return (bool)entry["pinned"];
+            }
+            return null;
+        }
+
         internal static OverlayPinResult Failure(string code, string name, string message, JObject reply = null) =>
             new OverlayPinResult(false, code, name, message, reply);
 

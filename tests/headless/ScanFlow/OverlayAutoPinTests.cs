@@ -8,35 +8,42 @@ using Xunit;
 
 namespace WFInfo.Tests.ScanPasses
 {
-    /// <summary>The overlay pin rules, with a stand-in for the plugin call.</summary>
+    /// <summary>
+    /// The overlay pin rules, with a stand-in for the plugin. A failure here
+    /// means a window can stay pinned over the game, or a window the user
+    /// pinned gets unpinned. [Claude Sonnet 5.5, 2026-11-29]
+    /// </summary>
     public sealed class OverlayAutoPinTests
     {
-        private readonly List<string> _sent = new List<string>();
+        private readonly PluginStandIn _plugin = new PluginStandIn();
+        private readonly MarkerStandIn _marker = new MarkerStandIn();
         private readonly List<string> _failures = new List<string>();
         private bool _enabled = true;
-        private bool _changed = true;
-        private bool _ok = true;
 
-        private OverlayAutoPin Create() => new OverlayAutoPin(
-            () => _enabled,
-            command =>
-            {
-                lock (_sent) _sent.Add(command);
-                return Task.FromResult(OverlayPinResult.Parse(_ok
-                    ? "{\"ok\":true,\"reply\":{\"results\":[{\"window\":\"browser\",\"changed\":" + (_changed ? "true" : "false") + "}]}}"
-                    : "{\"ok\":false,\"error\":{\"code\":\"PLG-006\",\"name\":\"Signpost\",\"message\":\"no socket\"}}"));
-            },
-            (command, result, record) => _failures.Add(command + " " + result.ErrorCode));
+        private OverlayAutoPin Create(Func<string, Task<OverlayPinResult>> send = null, TimeSpan? flushLimit = null) =>
+            new OverlayAutoPin(
+                () => _enabled,
+                send ?? _plugin.Send,
+                (command, result, record) => _failures.Add(command + " " + result.ErrorCode),
+                _marker,
+                retryWaits: new[] { TimeSpan.Zero, TimeSpan.Zero },
+                flushLimit: flushLimit);
+
+        private static void Publish(OverlayAutoPin pin, string part = "Forma Blueprint") =>
+            pin.OnPublished(ScanNewsTests.Record(part));
 
         [Fact]
         public async Task NewNamesPinOnceAndTheScreenEndUnpins()
         {
             OverlayAutoPin pin = Create();
-            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint"));
-            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint")); // the same answer again
+            Publish(pin);
+            Publish(pin); // the same answer again
             await pin.FlushAsync();
 
-            Assert.Equal(new[] { "pin", "unpin" }, _sent);
+            Assert.Equal(new[] { "list", "pin", "unpin" }, _plugin.Sent);
+            Assert.False(_plugin.Pinned);
+            Assert.False(_marker.Present);
+            Assert.Empty(_failures);
         }
 
         [Fact]
@@ -46,7 +53,7 @@ namespace WFInfo.Tests.ScanPasses
             pin.OnPublished(ScanNewsTests.Record());
             await pin.FlushAsync();
 
-            Assert.Empty(_sent);
+            Assert.Empty(_plugin.Sent);
         }
 
         [Fact]
@@ -54,67 +61,296 @@ namespace WFInfo.Tests.ScanPasses
         {
             _enabled = false;
             OverlayAutoPin pin = Create();
-            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint"));
+            Publish(pin);
             await pin.FlushAsync();
 
-            Assert.Empty(_sent);
+            Assert.Empty(_plugin.Sent);
         }
 
         [Fact]
-        public async Task AWindowTheUserPinnedIsNotUnpinned()
+        public async Task AWindowTheUserPinnedIsLeftAlone()
         {
-            _changed = false; // our pin did not change it
+            _plugin.Pinned = true;
             OverlayAutoPin pin = Create();
-            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint"));
+            Publish(pin);
             await pin.FlushAsync();
 
-            Assert.Equal(new[] { "pin" }, _sent);
+            Assert.Equal(new[] { "list" }, _plugin.Sent);
+            Assert.True(_plugin.Pinned);
+            Assert.Equal(0, _marker.Writes);
         }
 
         [Fact]
-        public async Task AFailedPinIsReportedAndNotUnpinned()
+        public async Task AFailedListMeansNoPinAndIsReportedAsTheFailedPin()
         {
-            _ok = false;
+            _plugin.Fail("list", "PLG-001");
             OverlayAutoPin pin = Create();
-            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint"));
+            Publish(pin);
             await pin.FlushAsync();
 
-            Assert.Equal(new[] { "pin" }, _sent);
+            Assert.Equal(new[] { "list" }, _plugin.Sent);
+            Assert.Equal(new[] { "pin PLG-001" }, _failures);
+        }
+
+        [Fact]
+        public async Task ABrowserThatIsNotListedStillGetsThePinSoThePluginSaysWhy()
+        {
+            _plugin.Listed = false;
+            _plugin.Fail("pin", "PLG-008");
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            await pin.FlushAsync();
+
+            Assert.Equal(new[] { "list", "pin" }, _plugin.Sent);
+            Assert.Equal(new[] { "pin PLG-008" }, _failures);
+            Assert.False(_marker.Present);
+        }
+
+        [Fact]
+        public async Task ARefusedPinIsNotUnpinned()
+        {
+            _plugin.Fail("pin", "PLG-006");
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            await pin.FlushAsync();
+
+            Assert.Equal(new[] { "list", "pin" }, _plugin.Sent);
             Assert.Equal(new[] { "pin PLG-006" }, _failures);
+            Assert.False(_marker.Present);
+        }
+
+        [Theory]
+        [InlineData("PLG-003")]
+        [InlineData("PLG-004")]
+        [InlineData("PLG-005")]
+        [InlineData("PLG-010")]
+        [InlineData("PLG-011")]
+        [InlineData("PLG-017")]
+        [InlineData("GEN-0a1b2c")]
+        [InlineData("throw")]
+        public async Task APinThatMayHaveHappenedIsUnpinned(string code)
+        {
+            _plugin.Fail("pin", code, applied: true);
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            await pin.FlushAsync();
+
+            Assert.Equal(new[] { "list", "pin", "unpin" }, _plugin.Sent);
+            Assert.False(_plugin.Pinned);
+            // A call that threw has a code too (a generated one).
+            Assert.StartsWith(code == "throw" ? "pin GEN-" : "pin " + code, Assert.Single(_failures));
+        }
+
+        [Fact]
+        public async Task AFailedUnpinIsTriedAgain()
+        {
+            _plugin.Fail("unpin", "PLG-004", times: 2);
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            await pin.FlushAsync();
+
+            Assert.Equal(3, _plugin.Count("unpin"));
+            Assert.False(_plugin.Pinned);
+            Assert.Empty(_failures);
+            Assert.False(_marker.Present);
+        }
+
+        [Fact]
+        public async Task AnUnpinThatKeepsFailingIsReportedOnceAndTriedAtTheNextEnd()
+        {
+            _plugin.Fail("unpin", "PLG-004", times: 3);
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            pin.OnRewardScreenEnded();
+            await pin.IdleAsync();
+
+            Assert.Equal(3, _plugin.Count("unpin"));
+            Assert.Equal(new[] { "unpin PLG-004" }, _failures);
+            Assert.True(_plugin.Pinned);
+            Assert.True(_marker.Present, "a pin that is still on stays recorded");
+
+            await pin.FlushAsync();
+
+            Assert.Equal(4, _plugin.Count("unpin"));
+            Assert.False(_plugin.Pinned);
+            Assert.False(_marker.Present);
+        }
+
+        [Theory]
+        [InlineData("PLG-001")]
+        [InlineData("PLG-002")]
+        public async Task WithSteamGoneTheUnpinIsTriedOnceAndKept(string code)
+        {
+            _plugin.Fail("unpin", code);
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            pin.OnRewardScreenEnded();
+            await pin.IdleAsync();
+
+            Assert.Equal(1, _plugin.Count("unpin"));
+            await pin.FlushAsync();
+            Assert.False(_plugin.Pinned);
+        }
+
+        [Fact]
+        public async Task OurPinThatCouldNotBeRemovedIsNotTakenForTheUsers()
+        {
+            _plugin.Fail("unpin", "PLG-001");
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            pin.OnRewardScreenEnded();
+            Publish(pin, "Lex Prime Barrel"); // the next screen: the browser is still pinned
+            await pin.FlushAsync();
+
+            Assert.Equal(1, _plugin.Count("pin"));
+            Assert.False(_plugin.Pinned);
+        }
+
+        [Fact]
+        public async Task APinThatChangesNothingDoesNotGiveOurPinAway()
+        {
+            _plugin.Fail("unpin", "PLG-001");
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            pin.OnRewardScreenEnded();
+            await pin.IdleAsync();
+            _plugin.Listed = false; // so the pin is sent; it answers changed=false
+            Publish(pin, "Lex Prime Barrel");
+            await pin.FlushAsync();
+
+            Assert.Equal(2, _plugin.Count("pin"));
+            Assert.False(_plugin.Pinned);
+        }
+
+        [Fact]
+        public async Task ARefusedSecondPinDoesNotForgetTheFirst()
+        {
+            _plugin.Fail("unpin", "PLG-001");
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            pin.OnRewardScreenEnded();
+            await pin.IdleAsync();
+            _plugin.Listed = false;
+            _plugin.Fail("pin", "PLG-006");
+            Publish(pin, "Lex Prime Barrel");
+            await pin.FlushAsync();
+
+            Assert.False(_plugin.Pinned);
         }
 
         [Fact]
         public async Task TheNextScreenPinsAgainEvenWithTheSameNames()
         {
             OverlayAutoPin pin = Create();
-            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint"));
+            Publish(pin);
             pin.OnRewardScreenEnded();
-            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint"));
+            Publish(pin);
             await pin.FlushAsync();
 
-            Assert.Equal(new[] { "pin", "unpin", "pin", "unpin" }, _sent);
+            Assert.Equal(new[] { "list", "pin", "unpin", "list", "pin", "unpin" }, _plugin.Sent);
+        }
+
+        [Fact]
+        public async Task TheMarkerIsThereBeforeThePinIsSent()
+        {
+            bool? markedAtPin = null;
+            OverlayAutoPin pin = Create(command =>
+            {
+                if (command == "pin") markedAtPin = _marker.Present;
+                return _plugin.Send(command);
+            });
+            Publish(pin);
+            await pin.FlushAsync();
+
+            Assert.True(markedAtPin);
+        }
+
+        [Fact]
+        public async Task WithoutAMarkerThereIsNoPin()
+        {
+            _marker.WriteError = "read-only";
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            await pin.FlushAsync();
+
+            Assert.Equal(new[] { "list" }, _plugin.Sent);
+            Assert.Equal(new[] { "pin DAT-005" }, _failures);
+        }
+
+        [Fact]
+        public async Task APinLeftByACrashIsRemovedAtStartEvenWithTheSettingOff()
+        {
+            _enabled = false;
+            _plugin.Pinned = true;
+            _marker.LeaveFromDeadRun();
+            OverlayAutoPin pin = Create();
+
+            pin.RecoverAfterCrash();
+            await pin.IdleAsync();
+
+            Assert.Equal(new[] { "unpin" }, _plugin.Sent);
+            Assert.False(_plugin.Pinned);
+            Assert.False(_marker.Present);
+        }
+
+        [Fact]
+        public async Task AFailedCrashCleanUpIsOneTryNowAndAnotherAtTheEnd()
+        {
+            _plugin.Pinned = true;
+            _plugin.Fail("unpin", "PLG-004");
+            _marker.LeaveFromDeadRun();
+            OverlayAutoPin pin = Create();
+
+            pin.RecoverAfterCrash();
+            await pin.IdleAsync();
+
+            Assert.Equal(1, _plugin.Count("unpin"));
+            Assert.True(_marker.Present);
+            Assert.Equal(new[] { "unpin PLG-004" }, _failures);
+
+            await pin.FlushAsync();
+            Assert.False(_plugin.Pinned);
+            Assert.False(_marker.Present);
+        }
+
+        [Fact]
+        public async Task WithoutALeftMarkerTheStartSendsNothing()
+        {
+            _plugin.Pinned = true;
+            OverlayAutoPin pin = Create();
+            pin.RecoverAfterCrash();
+            await pin.FlushAsync();
+
+            Assert.Empty(_plugin.Sent);
+        }
+
+        [Fact]
+        public async Task TheFlushGivesUpOnAPluginThatNeverAnswers()
+        {
+            var never = new TaskCompletionSource<OverlayPinResult>();
+            OverlayAutoPin pin = Create(command => never.Task, flushLimit: TimeSpan.FromMilliseconds(200));
+            Publish(pin);
+
+            Task flush = pin.FlushAsync();
+
+            Assert.Same(flush, await Task.WhenAny(flush, Task.Delay(TimeSpan.FromSeconds(10))));
+            await flush; // and it does not throw
         }
 
         [Fact]
         public async Task AThrowingFailureReportDoesNotStopLaterCalls()
         {
-            _ok = false;
-            var pin = new OverlayAutoPin(
-                () => true,
-                command =>
-                {
-                    lock (_sent) _sent.Add(command);
-                    return Task.FromResult(OverlayPinResult.Parse(
-                        "{\"ok\":false,\"error\":{\"code\":\"PLG-006\",\"name\":\"Signpost\",\"message\":\"x\"}}"));
-                },
-                (command, result, record) => throw new InvalidOperationException("report failed"));
+            _plugin.Fail("pin", "PLG-006");
+            var pin = new OverlayAutoPin(() => true, _plugin.Send,
+                (command, result, record) => throw new InvalidOperationException("report failed"),
+                _marker, retryWaits: new[] { TimeSpan.Zero, TimeSpan.Zero });
 
-            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint"));
+            Publish(pin);
             pin.OnRewardScreenEnded();
-            pin.OnPublished(ScanNewsTests.Record("Lex Prime Barrel"));
+            Publish(pin, "Lex Prime Barrel");
             await pin.FlushAsync();
 
-            Assert.Equal(new[] { "pin", "pin" }, _sent);
+            Assert.Equal(new[] { "list", "pin", "list", "pin", "unpin" }, _plugin.Sent);
         }
 
         [Fact]

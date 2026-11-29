@@ -347,7 +347,7 @@ namespace WFInfo
         /// screen the game announces. The OCR engines, market sheet and price
         /// cache are already built by the caller, so each triggered scan is one
         /// capture plus the OCR — the reason an answer arrives in well under a
-        /// second. Ctrl-C (or SIGTERM) stops the watch.
+        /// second. Ctrl-C, SIGTERM or SIGHUP stops the watch.
         /// </summary>
         private static async Task<int> WatchAsync(ScanOptions options, ScanRunner runner)
         {
@@ -366,7 +366,7 @@ namespace WFInfo
                 return ExitFatal;
             }
 
-            // Ctrl-C and SIGTERM both stop the watch between scans, so a kill
+            // Ctrl-C, SIGTERM and SIGHUP (a closed terminal) stop the watch between scans, so a kill
             // never lands in the middle of writing a scan record. The handlers
             // are detached before the source is disposed: a ProcessExit-time
             // signal would otherwise cancel a disposed source and abort.
@@ -377,30 +377,37 @@ namespace WFInfo
                 cancellation.Cancel();
             };
             Console.CancelKeyPress += onCancelKeyPress;
-            using PosixSignalRegistration term = PosixSignalRegistration.Create(
-                PosixSignal.SIGTERM,
-                context =>
-                {
-                    context.Cancel = true;
-                    cancellation.Cancel();
-                });
+            Action<PosixSignalContext> onSignal = context =>
+            {
+                context.Cancel = true;
+                cancellation.Cancel();
+            };
+            using PosixSignalRegistration term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, onSignal);
+            // Why SIGHUP too: closing the terminal would end the watch with the overlay still pinned.
+            // [Claude Sonnet 5.5, 2026-11-29]
+            using PosixSignalRegistration hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, onSignal);
 
-            var autoPin = new OverlayAutoPin(
+            // No pin with --once: the watch ends right after the scan, so the pin
+            // would go on and off at once, with two flashes of the overlay.
+            // [Claude Sonnet 5.5, 2026-11-29]
+            OverlayAutoPin autoPin = options.Once ? null : new OverlayAutoPin(
                 () => ExtSettings.Load().OverlayPin,
-                command => OverlayPin.RequestAsync(command, OverlayPin.Browser),
-                runner.ReportOverlayFailure);
+                command => OverlayPin.RequestAsync(command, command == "list" ? null : OverlayPin.Browser),
+                runner.ReportOverlayFailure,
+                new OverlayPinMarker(Path.Combine(ScanPaths.AppDir, OverlayPinMarker.FileName)));
             runner.AutoPin = autoPin;
+            autoPin?.RecoverAfterCrash();
 
             try
             {
                 var watcher = new ScanWatcher(logPath, options, runner.RunWatchAsync, Console.Out,
-                    autoPin.OnRewardScreenEnded);
+                    autoPin == null ? null : autoPin.OnRewardScreenEnded);
                 return await watcher.RunAsync(cancellation.Token).ConfigureAwait(false);
             }
             finally
             {
-                // Unpin what we pinned (also after --once and Ctrl-C) before leaving.
-                await autoPin.FlushAsync().ConfigureAwait(false);
+                // Unpin what we pinned (also after Ctrl-C and the signals) before leaving.
+                if (autoPin != null) await autoPin.FlushAsync().ConfigureAwait(false);
                 Console.CancelKeyPress -= onCancelKeyPress;
                 cancellation.Dispose();
             }

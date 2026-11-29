@@ -303,13 +303,30 @@ warning SET-001 (Scroll).
 
 With `overlayPin` on, the EE.log watch (`--watch`) pins the Millennium
 plugin's `browser` window when a scan publishes reward names that this reward
-screen has not pinned for yet; a scan with no new names sends nothing. When
-EE.log shows the screen ended ("MatchingService::EndSession" or "Relic timer
-closed", the lines WFInfo uses), the watch unpins it, but only if its own pin
-changed the window (a window you pinned stays pinned). It also unpins before it
-stops. A manual scan never pins, because nothing would unpin it. A failed call
-never fails a scan: it is printed, logged, and added to that scan's notice
-(also on the scan's later deep record).
+screen has not pinned for yet; a scan with no new names sends nothing. Before a
+pin, the watch asks the plugin which windows are pinned (`list`). If `browser`
+is pinned already, it sends nothing, so a window you pinned stays yours. If
+`list` fails, it does not pin. When EE.log shows the screen ended
+("MatchingService::EndSession" or "Relic timer closed", the lines WFInfo uses),
+and before the watch stops (Ctrl-C, SIGTERM, or SIGHUP for a closed terminal),
+it unpins a window that its own pin changed, or may have changed: after a pin
+whose answer was lost or unreadable (PLG-003, 004, 005, 010, 011, 017 or a
+`GEN-` code), it unpins too. A failed unpin is tried three times (waits of
+0.5 s and 2 s; once when Steam is gone, PLG-001/002), reported once, and tried
+again at the next screen end and at exit. At exit the watch waits at most 15 s
+for these calls.
+
+Before each pin the watch writes `<app dir>/overlay-pin.json` (its process id
+and start time) and deletes it after the unpin. If it cannot write the file, it
+does not pin (DAT-005). When a watch starts and finds the file of a process
+that no longer runs (a crash or `kill -9`), it unpins once, also with
+`overlayPin` off. Known limit: if you pinned the browser yourself after such a
+crash, the next watch unpins it once.
+
+With `--once` the watch does not pin, because it would unpin at once. A manual
+scan never pins, because nothing would unpin it. A failed call never fails a
+scan: it is printed, logged, and added to that scan's notice (also on the
+scan's later deep record).
 
 ### Game access
 
