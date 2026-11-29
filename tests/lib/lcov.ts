@@ -28,6 +28,11 @@ export function parseLcov(text: string): LineHits {
   return files;
 }
 
+/** Alphabetical order that is the same on every machine (fixed locale). */
+export function byName(a: string, b: string): number {
+  return a.localeCompare(b, "en");
+}
+
 function escapeXml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -40,7 +45,7 @@ function escapeXml(value: string): string {
 export function toSonarGeneric(files: LineHits, root: string): string {
   const prefix = root.replaceAll("\\", "/").replace(/\/*$/, "/");
   const out = ['<coverage version="1">'];
-  const paths = [...files.keys()].sort();
+  const paths = [...files.keys()].sort(byName);
   for (const path of paths) {
     const normal = path.replaceAll("\\", "/");
     if (!normal.startsWith(prefix)) continue;
