@@ -23,6 +23,12 @@ namespace WFInfo.Scan
     /// previous record stays with a <see cref="ScanResult.Notice"/> ("Last scan
     /// found nothing at 14:32"), last.png stays too, and only the record file
     /// changes. The empty or failed record still goes into the history.
+    ///
+    /// One publisher serves a process, and its lock orders every write in it (a
+    /// scan, and a late notice from the overlay thread). Between two processes
+    /// there is no lock: a notice can still put its record over one that another
+    /// process (a manual scan beside the watch) published between this
+    /// publisher's read and its rename.
     /// </summary>
     internal sealed class ScanPublisher
     {
