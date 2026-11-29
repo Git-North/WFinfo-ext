@@ -15,7 +15,8 @@ namespace WFInfo.Headless.Tests
     /// first `rewards` call answer with no lines. "fast.json" answers every
     /// `--fast` call and "file.json" every other `--file` call (the accurate
     /// read of a capture); the file "fail-file" makes that read fail. Why: a
-    /// test must see which read gave which answer. [Claude Sonnet 5.5, 2026-11-29]
+    /// test must see which read gave which answer. "fail-after-save" makes a
+    /// capture fail after it saved its PNG. [Claude Sonnet 5.5, 2026-11-29]
     /// </summary>
     internal sealed class FakeCaptureHelper : IDisposable
     {
@@ -49,6 +50,7 @@ namespace WFInfo.Headless.Tests
                     if [ -f "$fix/fail" ]; then echo "wfinfo-mac: $(cat "$fix/fail")" >&2; exit 1; fi
                     if [ -n "$file" ] && [ -z "$fast" ] && [ -f "$fix/fail-file" ]; then echo "wfinfo-mac: $(cat "$fix/fail-file")" >&2; exit 1; fi
                     if [ -n "$save" ]; then printf 'capture of %s' "$key" > "$save"; fi
+                    if [ -n "$save" ] && [ -f "$fix/fail-after-save" ]; then echo "wfinfo-mac: $(cat "$fix/fail-after-save")" >&2; exit 1; fi
                     if [ -n "$fast" ] && [ -f "$fix/fast.json" ]; then key=fast; elif [ -n "$file" ] && [ -z "$fast" ] && [ -f "$fix/file.json" ]; then key=file; fi
                     if [ -f "$fix/first-call-empty" ]; then rm "$fix/first-call-empty"; key=empty; fi
                     sed "s|__SAVE__|$save|" "$fix/$key.json" ;;

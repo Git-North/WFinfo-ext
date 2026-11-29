@@ -13,7 +13,17 @@ namespace WFInfo.Scan
     /// </summary>
     internal static class Notifier
     {
-        public static bool Send(string summary, string body)
+        /// <summary>
+        /// Where a notification goes. A test puts a recorder here. Why a seam:
+        /// macOS posts through the fixed path /usr/bin/osascript, so a stand-in
+        /// program cannot catch it. [Claude Sonnet 5.5, 2026-11-29]
+        /// </summary>
+        internal static Func<string, string, bool> Post { get; set; } = SendToDesktop;
+
+        public static bool Send(string summary, string body) => Post(summary, body);
+
+        /// <summary>Posts to the desktop: osascript on macOS, else notify-send. [Claude Sonnet 5.5, 2026-11-29]</summary>
+        internal static bool SendToDesktop(string summary, string body)
         {
             if (OperatingSystem.IsMacOS()) return SendMac(summary, body);
 

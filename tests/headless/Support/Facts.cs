@@ -14,6 +14,10 @@ namespace WFInfo.Headless.Tests
 
         public static string Mac => OperatingSystem.IsMacOS() ? null : "needs macOS (Apple Vision)";
 
+        public static string OverlayClient => WFInfo.Scan.OverlayPin.Available
+            ? null
+            : "needs libwfinfo_overlay (build headless with cargo installed)";
+
         public static string Sandbox => Tests.Sandbox.Active
             ? null
             : "needs the sandbox app-data folder: run through `deno run -A tests/run.ts dotnet`";

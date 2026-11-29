@@ -16,8 +16,8 @@ namespace WFInfo.Tests.ScanPasses
     /// `--two-pass --file` on a synthetic reward screen (wfinfo-mac synth), in
     /// a temporary home. The runner process gets HOME and CFFIXED_USER_HOME
     /// (.NET on macOS ignores HOME alone), and the test refuses to run when the
-    /// app dir would be the real one. Skipped (passes empty) off macOS or when
-    /// the runner is not built.
+    /// app dir would be the real one. Skipped off macOS; it fails when the
+    /// runner is not built. [Claude Sonnet 5.5, 2026-11-29]
     /// </summary>
     public sealed class ScanPassesRunTests : IDisposable
     {
