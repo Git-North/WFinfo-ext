@@ -489,6 +489,7 @@ function toScanView(scan: ScanResult, screenshot: boolean): ScanView {
     crashReport: scan.crashReport,
     stage: scan.stage,
     notice: scan.notice,
+    stale: scan.stale,
   };
 }
 

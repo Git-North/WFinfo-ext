@@ -97,6 +97,17 @@ export function overlayBodyHtml(state: OverlayState): string {
 
   const parts: string[] = [`<p class="wf-ov__meta">Scan ${time}</p>`];
 
+  // Above the table: old prices must never pass as those of this screen.
+  if (scan.stale) {
+    parts.push(notice(
+      "error",
+      "Prices from an earlier scan",
+      escapeHtml(scan.notice ?? "The newest scan gave no result."),
+    ));
+  } else if (scan.notice) {
+    parts.push(notice("info", "Note", escapeHtml(scan.notice)));
+  }
+
   if (scan.error !== null) {
     parts.push(notice("error", "Scan error", escapeHtml(scan.error)));
   }

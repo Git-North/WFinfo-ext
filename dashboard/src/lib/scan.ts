@@ -82,6 +82,8 @@ export interface ScanResult {
   trigger: string | null;
   /** e.g. "Last scan found nothing at 14:32" (manual scan, last good record kept). */
   notice: string | null;
+  /** True on a record kept from an earlier scan: its prices are old. */
+  stale: boolean;
   /** Crash report path (~/-relative), when one was written. */
   crashReport: string | null;
 }
@@ -208,6 +210,7 @@ export function parseScanResult(raw: unknown): ScanResult | null {
     stage: str(get(o, "Stage")),
     trigger: str(get(o, "Trigger")),
     notice: str(get(o, "Notice")),
+    stale: get(o, "Stale") === true,
     crashReport: str(get(o, "CrashReport")),
   };
 }

@@ -270,7 +270,9 @@ nothing at 14:32", "Last scan failed at 14:32: CAP-001 Shutter"), and
 or failed record still goes into `scan-<stamp>.json` with its `ErrorCode`.
 Without a previous good record the empty or failed record is published. A
 deep pass that also found nothing follows the same rule. A new good record
-has no `Notice`.
+has no `Notice`. A record kept from an earlier scan also has `Stale: true`,
+and `/overlay` shows "Prices from an earlier scan" with the notice above the
+table.
 
 The watch is event-based on every OS: a file watcher on the log's folder
 (inotify on Linux, FSEvents on macOS, ReadDirectoryChangesW on Windows),
@@ -302,7 +304,8 @@ EE.log shows the screen ended ("MatchingService::EndSession" or "Relic timer
 closed", the lines WFInfo uses), the watch unpins it, but only if its own pin
 changed the window (a window you pinned stays pinned). It also unpins before it
 stops. A manual scan never pins, because nothing would unpin it. A failed call
-never fails a scan: it is printed, logged, and added to that scan's notice.
+never fails a scan: it is printed, logged, and added to that scan's notice
+(also on the scan's later deep record).
 
 ### Game access
 
@@ -416,8 +419,10 @@ the dashboard's Scan page; `dashboard/src/lib/scan.ts` parses it.
 - `ErrorCode`, `ErrorName`, `ErrorAction`: the catalog entry
   (`errors/catalog.json`) of `Error` or of SCN-001. A failure with no entry
   gets a generated `GEN-` code and a crash report (`CrashReport`, a `~/` path).
-- `Notice`: a note on a kept record, or on a deep record that shows the fast
-  result; null otherwise.
+- `Notice`: a note on a kept record, on a deep record that shows the fast
+  result, or about a failed overlay call; two notes are joined with "; ". Null
+  otherwise.
+- `Stale`: true only on a record kept from an earlier scan.
 
 ## Errors and crash reports
 

@@ -211,7 +211,8 @@ code type-checks without WPF/WinForms/Win32.
   `--ocr tesseract` read once.
 - Keep-last-good (`ScanPublisher`, every OS): a record without choices does
   not replace a `latest.json` that has choices. That record stays with a
-  `Notice`, `last.png` stays, and the empty or failed record goes only into
+  `Notice` and `Stale: true` (not when it is the same scan's own fast
+  record), `last.png` stays, and the empty or failed record goes only into
   the history (SCN-001 for nothing found). Keep `ScanPublisher.Decide` pure;
   `tests/scan-flow/dotnet-passes` tests it.
 - Every caught scan failure sets `ErrorCode`/`ErrorName`/`ErrorAction` from
@@ -323,7 +324,9 @@ code type-checks without WPF/WinForms/Win32.
   only, pin on `ScanNews.FoundNewNames` per reward screen, unpin on
   `EeLog.MatchRewardEnd` and before the watch ends, only after a pin that
   changed `browser`; calls run in order, off the scan's path; failures go to
-  `ReportOverlayFailure` (log + notice), never to the scan result.
+  `ReportOverlayFailure` (log + notice), never to the scan result. The
+  publisher keeps those notices and adds them to every later record of the
+  same scan.
 - `Pin`/`Unpin` block. A scan calls `RequestAsync` or accepts the wait. After a
   pin, unpin only when `OverlayPinResult.Changed("browser")` was true: else the
   user had pinned the browser. Do not unpin `all`, which also unpins the

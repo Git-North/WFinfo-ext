@@ -124,6 +124,8 @@ namespace WFInfo.Scan
             if (!keptPrevious) return attempt;
 
             ScanResult kept = Copy(latest);
+            // The same scan's own fast record is not from an earlier screen.
+            kept.Stale = kept.ScanId == null || kept.ScanId != attempt?.ScanId;
             kept.Notice = NoticeFor(attempt, localTime);
             return kept;
         }

@@ -411,6 +411,8 @@ export interface ScanView {
   stage?: string | null;
   /** A note on top of the record ("Last scan found nothing at 14:32"). */
   notice?: string | null;
+  /** The record was kept from an earlier scan: its prices are old. */
+  stale?: boolean;
 }
 
 export interface ScanPageState {

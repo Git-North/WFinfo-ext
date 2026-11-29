@@ -190,6 +190,8 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
   scan publishes a fast and a deep record, so two changes) and polls every
   3 s only without events. The scan body shows the record's `Notice` and,
   while a `Stage: "fast"` record is newest, "Fast result refining…".
+- `/overlay` shows a notice above the table: "Prices from an earlier scan"
+  when the record has `Stale: true`, else "Note" when it has a `Notice`.
 - Progressive enhancement: `dashboard.js` posts with `Accept: application/json`
   and renders the status and the command output. Without the script the form
   still works (302 back to `/scan`, or the error page).

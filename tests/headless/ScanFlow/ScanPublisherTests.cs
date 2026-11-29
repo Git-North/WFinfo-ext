@@ -196,6 +196,34 @@ namespace WFInfo.Tests.ScanPasses
         }
 
         [Fact]
+        public void OnlyAKeptRecordOfAnEarlierScanIsStale()
+        {
+            Publish(Scan("s1", "Forma Blueprint"), "a", out _);
+            Assert.False(Latest().Stale);
+
+            Publish(Scan("s2"), "b", out _);
+            Assert.True(Latest().Stale);
+            Assert.False(History()[1].Stale); // the attempt itself is not old
+
+            // A second miss keeps the same record, still old.
+            Publish(Scan("s3"), "c", out _);
+            Assert.True(Latest().Stale);
+
+            Publish(Scan("s4", "Volt Prime Blueprint"), "d", out _);
+            Assert.False(Latest().Stale);
+        }
+
+        [Fact]
+        public void AKeptRecordOfTheSameScanIsNotStale()
+        {
+            ScanResult fast = Scan("s1", "Forma Blueprint");
+            ScanResult kept = ScanPublisher.Decide(Scan("s1"), fast, At1432, out bool keptPrevious);
+
+            Assert.True(keptPrevious);
+            Assert.False(kept.Stale);
+        }
+
+        [Fact]
         public void DecideIsPureAndCopiesThePreviousRecord()
         {
             ScanResult previous = ScanNewsTests.Record("Forma Blueprint");
@@ -203,6 +231,8 @@ namespace WFInfo.Tests.ScanPasses
             Assert.True(keptPrevious);
             Assert.NotSame(previous, kept);
             Assert.Null(previous.Notice);
+            Assert.False(previous.Stale);
+            Assert.True(kept.Stale); // no ids to compare: old
             Assert.Equal("Last scan found nothing at 14:32", kept.Notice);
         }
     }

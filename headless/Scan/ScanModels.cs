@@ -66,6 +66,12 @@ namespace WFInfo.Scan
         /// </summary>
         [JsonProperty("Notice")] public string Notice { get; set; }
 
+        /// <summary>
+        /// True only on a record kept from an earlier scan (the keep-last-good
+        /// rule): its prices are not those of the newest screen.
+        /// </summary>
+        [JsonProperty("Stale")] public bool Stale { get; set; }
+
         /// <summary>Crash report written for this scan (~/-relative path), or null.</summary>
         [JsonProperty("CrashReport")] public string CrashReport { get; set; }
     }
