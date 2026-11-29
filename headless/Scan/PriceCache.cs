@@ -86,6 +86,50 @@ namespace WFInfo.Scan
         /// </summary>
         public string FailureCode => Volatile.Read(ref _failureCode);
 
+        /// <summary>The last failure's code, cleared by this call, so a later scan is not blamed for it. [Claude Sonnet 5.5, 2026-11-29]</summary>
+        public string TakeFailureCode() => Interlocked.Exchange(ref _failureCode, null);
+
+        // One request per slug at a time: a scan stops waiting after its budget,
+        // the request goes on and fills the cache, and the next pass joins it.
+        // [Claude Sonnet 5.5, 2026-11-29]
+        private readonly Dictionary<string, Task<CachedPrice>> _inFlight =
+            new Dictionary<string, Task<CachedPrice>>(StringComparer.Ordinal);
+
+        private Task<CachedPrice> SharedFetch(string slug)
+        {
+            lock (_inFlight)
+            {
+                if (_inFlight.TryGetValue(slug, out Task<CachedPrice> running)) return running;
+                Task<CachedPrice> started = FetchAndStoreAsync(slug);
+                // A finished task has already left (or never needed) the table.
+                if (!started.IsCompleted) _inFlight[slug] = started;
+                return started;
+            }
+        }
+
+        // Counts and stores once per request, however many passes wait for it.
+        // [Claude Sonnet 5.5, 2026-11-29]
+        private async Task<CachedPrice> FetchAndStoreAsync(string slug)
+        {
+            try
+            {
+                CachedPrice fetched = await FetchAsync(slug).ConfigureAwait(false);
+                if (fetched == null)
+                {
+                    Interlocked.Increment(ref _failed);
+                    return null;
+                }
+                _prices[slug] = fetched;
+                Interlocked.Increment(ref _fetched);
+                Save();
+                return fetched;
+            }
+            finally
+            {
+                lock (_inFlight) _inFlight.Remove(slug);
+            }
+        }
+
         /// <summary>Returns a quote for the slug, or null when it cannot be priced.</summary>
         public async Task<PriceQuote> ResolveAsync(string slug, TimeSpan ttl, bool refresh)
         {
@@ -103,16 +147,9 @@ namespace WFInfo.Scan
                 };
             }
 
-            CachedPrice fetched = await FetchAsync(slug).ConfigureAwait(false);
-            if (fetched == null)
-            {
-                Interlocked.Increment(ref _failed);
-                return null;
-            }
+            CachedPrice fetched = await SharedFetch(slug).ConfigureAwait(false);
+            if (fetched == null) return null;
 
-            _prices[slug] = fetched;
-            Interlocked.Increment(ref _fetched);
-            Save();
             return new PriceQuote
             {
                 Plat = fetched.Plat,

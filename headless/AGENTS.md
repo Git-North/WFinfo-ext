@@ -212,6 +212,11 @@ code type-checks without WPF/WinForms/Win32.
   shows fewer parts than the fast one. Manual scans (`Trigger: "manual"`)
   read once, accurate (`Stage: "single"`), unless `--two-pass`. Linux and
   `--ocr tesseract` read once.
+- Price wait (`ScanRunner.PriceAsync`): a watch record waits at most 1 s
+  (fast) or 4 s (deep, single) for warframe.market, then uses sheet values;
+  the last record then carries a NET-001 notice. Requests go on and fill the
+  cache, one per slug at a time. Manual scans wait for every price. A fetch
+  failure is reported only on the scan that took it (`TakeFailureCode`).
 - Keep-last-good (`ScanPublisher`, every OS): a record without choices does
   not replace a `latest.json` that has choices. That record stays with a
   `Notice` and `Stale: true` (not when it is the same scan's own fast

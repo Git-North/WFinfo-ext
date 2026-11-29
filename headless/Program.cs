@@ -53,6 +53,8 @@ namespace WFInfo
         private const int ExitSomeFailed = 1;
         private const int ExitFatal = 2;
 
+        internal static HttpMessageHandler PriceHandler { get; set; }
+
         /// <summary>
         /// Top-level guard: any exception that escapes a mode writes a crash
         /// report and prints "ERROR &lt;code&gt; &lt;name&gt;: … (crash report: …)", exit 2.
@@ -313,7 +315,10 @@ namespace WFInfo
                         new HeadlessHDRDetector(false));
                     RequireEngines(tesseractService);
 
-                    using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) })
+                    // Tests give their own handler, so no scan test needs the network.
+                    // [Claude Sonnet 5.5, 2026-11-29]
+                    using (var http = new HttpClient(PriceHandler ?? new HttpClientHandler(), PriceHandler == null)
+                        { Timeout = TimeSpan.FromSeconds(20) })
                     {
                         http.DefaultRequestHeaders.UserAgent.ParseAdd(
                             "WFInfo/" + WFInfoMain.BuildVersion + " (+https://github.com/cernoh/WFinfo-ext)");

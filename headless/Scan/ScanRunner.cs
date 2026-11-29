@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using WFInfo.Errors;
@@ -502,11 +503,32 @@ namespace WFInfo.Scan
         }
 
         /// <summary>Prices the recognised parts, flags the best choice and saves the price cache.</summary>
+        // How long a watch record waits for warframe.market before it goes out with
+        // sheet values: the player has about 15 s. The fast record waits least,
+        // because the deep one follows. Manual scans wait for every price.
+        // Internal and settable for tests. [Claude Sonnet 5.5, 2026-11-29]
+        internal static TimeSpan FastPriceBudget { get; set; } = DefaultFastPriceBudget;
+        internal static TimeSpan LastPriceBudget { get; set; } = DefaultLastPriceBudget;
+        internal static TimeSpan DefaultFastPriceBudget => TimeSpan.FromSeconds(1);
+        internal static TimeSpan DefaultLastPriceBudget => TimeSpan.FromSeconds(4);
+
+        // Prices the parts into the record. The fast record also carries the
+        // desktop notification: with sheet values its "Take X" can differ from
+        // the later price. Accepted, because late advice is worse.
+        // [Claude Sonnet 5.5, 2026-11-29]
         private async Task PriceAsync(ScanResult result, List<string> parts)
         {
-            int failedBefore = _cache.Failed;
-            result.Choices = await PriceChoicesAsync(parts).ConfigureAwait(false);
-            if (_cache.Failed > failedBefore) NotePriceFailure(result);
+            TimeSpan? budget = result.Trigger != TriggerWatch ? (TimeSpan?)null
+                : result.Stage == StageFast ? FastPriceBudget : LastPriceBudget;
+            (List<ScanChoice> choices, bool late) = await PriceChoicesAsync(parts, budget).ConfigureAwait(false);
+            result.Choices = choices;
+            NotePriceFailure(result);
+            if (late && result.Stage != StageFast)
+            {
+                ErrorInfo info = ErrorCatalog.Get("NET-001");
+                AddPriceNote(result, info,
+                    $"Some prices did not arrive in time ({info.Code} {info.Name}); sheet values are used where known");
+            }
             result.PriceCache = new PriceCacheStats
             {
                 Hits = _cache.Hits,
@@ -519,14 +541,22 @@ namespace WFInfo.Scan
         }
 
         /// <summary>Says which prices came from the sheet because warframe.market failed, with the code.</summary>
+        // Only this scan's failure: the code is taken, not just read. Notices are
+        // joined, so a price note is not dropped when the record has one.
+        // [Claude Sonnet 5.5, 2026-11-29]
         private void NotePriceFailure(ScanResult result)
         {
-            ErrorInfo info = ErrorCatalog.Get(_cache.FailureCode);
+            ErrorInfo info = ErrorCatalog.Get(_cache.TakeFailureCode());
             if (info == null) return; // only "no recent sales", which is not a failure
-            string note = $"Some prices were not fetched ({info.Code} {info.Name}); sheet values are used where known";
+            AddPriceNote(result, info,
+                $"Some prices were not fetched ({info.Code} {info.Name}); sheet values are used where known");
+        }
+
+        private static void AddPriceNote(ScanResult result, ErrorInfo info, string note)
+        {
             Console.Error.WriteLine($"WARNING {info}: {note}");
             Main.AddLog(note);
-            result.Notice ??= note;
+            result.Notice = result.Notice == null ? note : result.Notice + "; " + note;
         }
 
         /// <summary>Finishes the record: timing, publish, console summary, notification.</summary>
@@ -697,7 +727,10 @@ namespace WFInfo.Scan
         }
 
         /// <summary>Prices every part concurrently: cache hits answer instantly, misses fetch in parallel.</summary>
-        private async Task<List<ScanChoice>> PriceChoicesAsync(List<string> parts)
+        // A lookup that is not done when the budget ends counts as unpriced, so the
+        // sheet value answers; Late says that this happened.
+        // [Claude Sonnet 5.5, 2026-11-29]
+        private async Task<(List<ScanChoice> Choices, bool Late)> PriceChoicesAsync(List<string> parts, TimeSpan? budget)
         {
             var timeToLive = TimeSpan.FromHours(_options.TtlHours);
             var entries = parts.Select(part => _sheet.Lookup(part)).ToList();
@@ -707,7 +740,21 @@ namespace WFInfo.Scan
                     : _cache.ResolveAsync(entry.Slug, timeToLive, _options.Refresh))
                 .ToArray();
 
-            PriceQuote[] quotes = await Task.WhenAll(lookups).ConfigureAwait(false);
+            Task all = Task.WhenAll(lookups);
+            if (budget == null)
+            {
+                await all.ConfigureAwait(false);
+            }
+            else
+            {
+                using var delay = new CancellationTokenSource();
+                await Task.WhenAny(all, Task.Delay(budget.Value, delay.Token)).ConfigureAwait(false);
+                delay.Cancel(); // no timer left behind when the lookups win
+            }
+            bool late = !all.IsCompleted;
+            PriceQuote[] quotes = lookups
+                .Select(lookup => lookup.IsCompletedSuccessfully ? lookup.Result : null)
+                .ToArray();
 
             var choices = new List<ScanChoice>();
             for (int i = 0; i < parts.Count; i++)
@@ -743,7 +790,7 @@ namespace WFInfo.Scan
 
                 choices.Add(choice);
             }
-            return choices;
+            return (choices, late);
         }
 
         /// <summary>
