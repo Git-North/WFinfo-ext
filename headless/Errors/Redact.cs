@@ -79,6 +79,23 @@ namespace WFInfo.Errors
             }
         }
 
+        /// <summary>
+        /// This user's home directory as "~" and nothing else, for the paths a
+        /// scan record stores: a path outside it stays as it is.
+        /// [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        public static string HomePath(string path)
+        {
+            try
+            {
+                return Home(path, HomeDirectories());
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return TimeoutMarker;
+            }
+        }
+
         /// <summary>The whole scrub: home → "~", then e-mail, IP and EE.log lines removed.</summary>
         public static string Text(string text) => Text(text, HomeDirectories());
 

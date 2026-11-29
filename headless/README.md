@@ -386,7 +386,7 @@ the dashboard's Scan page; `dashboard/src/lib/scan.ts` parses it.
   "DurationMs": 1357,
   "CaptureSource": "grim",
   "CaptureTarget": "DP-2",
-  "ScreenshotPath": "/home/user/.config/WFInfo/scans/last.png",
+  "ScreenshotPath": "~/.config/WFInfo/scans/last.png",
   "ScreenshotWidth": 1920,
   "ScreenshotHeight": 1080,
   "UiScaling": 1.0,
@@ -413,6 +413,9 @@ the dashboard's Scan page; `dashboard/src/lib/scan.ts` parses it.
 }
 ```
 
+- `ScreenshotPath`, `CaptureTarget` (`--file`), `Error` and `CrashReport`
+  write the home folder as `~`; older records hold full paths. A path outside
+  the home folder stays as it is.
 - Keys are always present, except `OcrEngine` in records written before that
   field existed; numbers are `null` when unknown.
 - `CaptureSource`: `grim` (Linux capture), `screencapturekit` (macOS

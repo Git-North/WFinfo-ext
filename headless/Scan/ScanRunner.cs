@@ -588,6 +588,11 @@ namespace WFInfo.Scan
             result.FinishedAt = ScanPaths.Iso(DateTime.UtcNow);
             result.DurationMs = watch.ElapsedMilliseconds;
 
+            // Records store the home folder as "~". Here, because every record
+            // passes through once, after the files were used by their full path.
+            // [Claude Sonnet 5.5, 2026-11-30]
+            result.CaptureTarget = Redact.HomePath(result.CaptureTarget);
+            result.ScreenshotPath = Redact.HomePath(result.ScreenshotPath);
             ScanResult published = Persist(result, out bool keptPrevious);
             Print(result, saved: published != null);
             if (keptPrevious) Console.WriteLine($"  kept:     the last good record ({published.Notice})");
