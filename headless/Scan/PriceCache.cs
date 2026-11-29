@@ -47,6 +47,10 @@ namespace WFInfo.Scan
     /// </summary>
     internal sealed class PriceCache
     {
+        private const string UnreachableCode = "NET-001";
+        private const string UnreadableCode = "NET-002";
+        private string _failureCode;
+
         private const string StatisticsUrl = "https://api.warframe.market/v1/items/{0}/statistics";
 
         private readonly string _path;
@@ -75,6 +79,12 @@ namespace WFInfo.Scan
         public int Failed => Volatile.Read(ref _failed);
 
         public int Entries => _prices.Count;
+
+        /// <summary>
+        /// Catalog code of the last failed fetch: NET-001 (no answer or an HTTP
+        /// error) or NET-002 (an answer that cannot be read); null when none.
+        /// </summary>
+        public string FailureCode => Volatile.Read(ref _failureCode);
 
         /// <summary>Returns a quote for the slug, or null when it cannot be priced.</summary>
         public async Task<PriceQuote> ResolveAsync(string slug, TimeSpan ttl, bool refresh)
@@ -133,12 +143,18 @@ namespace WFInfo.Scan
                         if (!response.IsSuccessStatusCode)
                         {
                             Main.AddLog($"Price fetch for {slug} failed: HTTP {(int)response.StatusCode}");
+                            Volatile.Write(ref _failureCode, UnreachableCode);
                             return null;
                         }
 
                         string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                         JArray points = JObject.Parse(body)["payload"]?["statistics_closed"]?["48hours"] as JArray;
-                        if (points == null || points.Count == 0) return null;
+                        if (points == null)
+                        {
+                            Volatile.Write(ref _failureCode, UnreadableCode);
+                            return null;
+                        }
+                        if (points.Count == 0) return null;
 
                         long volume = 0;
                         double? plat = null;
@@ -165,6 +181,8 @@ namespace WFInfo.Scan
             catch (Exception ex)
             {
                 Main.AddLog($"Price fetch for {slug} failed: {ex.Message}");
+                bool noAnswer = ex is HttpRequestException || ex is OperationCanceledException || ex is IOException;
+                Volatile.Write(ref _failureCode, noAnswer ? UnreachableCode : UnreadableCode);
                 return null;
             }
         }

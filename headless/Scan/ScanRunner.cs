@@ -441,7 +441,9 @@ namespace WFInfo.Scan
         /// <summary>Prices the recognised parts, flags the best choice and saves the price cache.</summary>
         private async Task PriceAsync(ScanResult result, List<string> parts)
         {
+            int failedBefore = _cache.Failed;
             result.Choices = await PriceChoicesAsync(parts).ConfigureAwait(false);
+            if (_cache.Failed > failedBefore) NotePriceFailure(result);
             result.PriceCache = new PriceCacheStats
             {
                 Hits = _cache.Hits,
@@ -451,6 +453,17 @@ namespace WFInfo.Scan
             };
             _cache.Save();
             SetRecommendations(result);
+        }
+
+        /// <summary>Says which prices came from the sheet because warframe.market failed, with the code.</summary>
+        private void NotePriceFailure(ScanResult result)
+        {
+            ErrorInfo info = ErrorCatalog.Get(_cache.FailureCode);
+            if (info == null) return; // only "no recent sales", which is not a failure
+            string note = $"Some prices were not fetched ({info.Code} {info.Name}); sheet values are used where known";
+            Console.Error.WriteLine($"WARNING {info}: {note}");
+            Main.AddLog(note);
+            result.Notice ??= note;
         }
 
         /// <summary>Finishes the record: timing, publish, console summary, notification.</summary>
@@ -467,6 +480,12 @@ namespace WFInfo.Scan
             if (notify) SendNotification(result);
             if (_options.PrintJson) Console.WriteLine(JsonConvert.SerializeObject(result, Formatting.Indented));
 
+            if (published == null)
+            {
+                // The dashboard still shows the previous record: never report success.
+                Console.Error.WriteLine($"ERROR {ErrorCatalog.Get(ScansFolderCode)}: the scan record was not saved (see debug.log)");
+                return 1;
+            }
             return result.Error == null ? 0 : 1;
         }
 

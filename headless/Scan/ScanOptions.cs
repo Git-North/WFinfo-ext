@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using WFInfo.Errors;
 
 namespace WFInfo.Scan
 {
@@ -218,7 +219,7 @@ namespace WFInfo.Scan
                 throw new ArgumentException("--watch reads the live screen; --file cannot be combined with it");
             // macOS captures a window by id, not by a layout region (ScreenCaptureKit).
             if (OperatingSystem.IsMacOS() && options.Region != null)
-                throw new ArgumentException("--region is Linux-only; on macOS use --window <id> or --output <display id>");
+                throw new ScanFailure("CAP-006", "--region is Linux-only; on macOS use --window <id> or --output <display id>");
 
             return options;
         }

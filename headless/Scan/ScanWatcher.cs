@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using WFInfo.Errors;
 
 namespace WFInfo.Scan
 {
@@ -33,6 +34,9 @@ namespace WFInfo.Scan
     {
         /// <summary>EE.log poll interval. The reward window is ~20 s; this is prompt.</summary>
         private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
+
+        /// <summary>Catalog code of the fallback to polling.</summary>
+        private const string EventsLostCode = "LOG-002";
 
         /// <summary>Backup poll while file events drive the tail (missed events, rotation).</summary>
         private static readonly TimeSpan BackupPollInterval = TimeSpan.FromSeconds(3);
@@ -106,7 +110,7 @@ namespace WFInfo.Scan
                     if (failure != null)
                     {
                         _out.WriteLine(
-                            $"  file events stopped ({failure}); " +
+                            $"  {ErrorCatalog.Get(EventsLostCode)}: file events stopped ({failure}); " +
                             $"polling every {PollInterval.TotalMilliseconds:0} ms, " +
                             $"retrying the watcher every {WatcherRetryInterval.TotalSeconds:0} s");
                         events.Dispose();
@@ -202,7 +206,7 @@ namespace WFInfo.Scan
                 {
                     if (!quiet)
                         output.WriteLine(
-                            $"  file events unavailable ({error.Message}); " +
+                            $"  {ErrorCatalog.Get(EventsLostCode)}: file events unavailable ({error.Message}); " +
                             $"polling every {PollInterval.TotalMilliseconds:0} ms");
                     return null;
                 }

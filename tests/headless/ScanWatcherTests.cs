@@ -96,6 +96,7 @@ namespace WFInfo.Headless.Tests
 
             Directory.Delete(folder, recursive: true);
             _output.WaitFor("polling every 250 ms");
+            Assert.Contains("LOG-002 Ripple", _output.ToString());
 
             // The retry runs 10 s after the failure.
             Directory.CreateDirectory(folder);

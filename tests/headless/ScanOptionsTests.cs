@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using WFInfo.MacOS;
 using WFInfo.Scan;
+using WFInfo.Errors;
 using Xunit;
 
 namespace WFInfo.Headless.Tests
@@ -125,7 +126,8 @@ namespace WFInfo.Headless.Tests
         [MacFact]
         public void MacOS_refuses_a_Linux_region_instead_of_capturing_a_display()
         {
-            var error = Assert.Throws<ArgumentException>(() => Parse("--region", "10,44 1900x1026"));
+            var error = Assert.Throws<ScanFailure>(() => Parse("--region", "10,44 1900x1026"));
+            Assert.Equal("CAP-006", error.Code);
             Assert.Contains("--region is Linux-only", error.Message);
         }
 

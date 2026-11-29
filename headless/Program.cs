@@ -197,6 +197,7 @@ namespace WFInfo
                         ApplicationSettings.GlobalReadonlySettings,
                         windowService,
                         new HeadlessHDRDetector(false));
+                    RequireEngines(suiteService);
                     Console.WriteLine("OCR engine ready.");
                     Console.WriteLine();
 
@@ -294,6 +295,12 @@ namespace WFInfo
                     double? uiScale = options.UiScaleMode == "auto"
                         ? EeLog.ReadUiScale(options.LogPath)
                         : options.UiScale;
+                    if (options.UiScaleMode == "auto" && uiScale == null)
+                    {
+                        string note = $"{ErrorCatalog.Get("LOG-003")}: estimating the UI scale from the text";
+                        Console.Error.WriteLine("WARNING " + note);
+                        WFInfoMain.AddLog(note);
+                    }
                     vision = new VisionRewardScan(uiScale);
                 }
                 var tesseractService = vision == null ? new TesseractService() : null;
@@ -304,6 +311,7 @@ namespace WFInfo
                         ApplicationSettings.GlobalReadonlySettings,
                         windowService,
                         new HeadlessHDRDetector(false));
+                    RequireEngines(tesseractService);
 
                     using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) })
                     {
@@ -599,6 +607,7 @@ namespace WFInfo
                         ApplicationSettings.GlobalReadonlySettings,
                         windowService,
                         new HeadlessHDRDetector(false));
+                    RequireEngines(tesseractService);
 
                     using (var image = RenderSampleImage())
                     {
@@ -672,6 +681,18 @@ namespace WFInfo
                 // fall through to generic
             }
             return FontFamily.GenericSansSerif;
+        }
+
+        /// <summary>
+        /// OCR.InitForTest keeps going when Tesseract cannot start, so a scan
+        /// would report "no reward screen" instead. Fail with OCR-002 when an
+        /// engine was asked for and none exists (null: Vision, no Tesseract).
+        /// </summary>
+        private static void RequireEngines(TesseractService service)
+        {
+            if (service != null && service.FirstEngine == null)
+                throw new ScanFailure("OCR-002",
+                    "see debug.log; Linux: run in `nix develop`, macOS: `brew install tesseract`");
         }
 
         /// <summary>
