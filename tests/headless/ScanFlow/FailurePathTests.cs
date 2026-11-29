@@ -86,6 +86,7 @@ namespace WFInfo.Tests.ScanPasses
             Assert.True(exit == 1, "exit " + exit + "\n" + output);
             Assert.Contains("DAT-004", output);
             Assert.Contains("LOG-003", output);
+            Assert.DoesNotContain("saved:", output);
         }
 
         private (int Exit, string Output) Run(string file, IEnumerable<string> args)

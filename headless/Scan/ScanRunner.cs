@@ -158,7 +158,8 @@ namespace WFInfo.Scan
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                Console.Error.WriteLine($"{ErrorCatalog.Get(ScansFolderCode)}: cannot create {ScanPaths.ScansDir}: {ex.Message}");
+                // ErrorConsole redacts the folder and the message. [Claude Sonnet 5.5, 2026-11-30]
+                ErrorConsole.Print(ScansFolderCode, $"cannot create {ScanPaths.ScansDir}: {ex.Message}");
                 return 1;
             }
 
@@ -588,7 +589,7 @@ namespace WFInfo.Scan
             result.DurationMs = watch.ElapsedMilliseconds;
 
             ScanResult published = Persist(result, out bool keptPrevious);
-            Print(result);
+            Print(result, saved: published != null);
             if (keptPrevious) Console.WriteLine($"  kept:     the last good record ({published.Notice})");
             if (published != null && !keptPrevious && result.Trigger == TriggerWatch) AutoPin?.OnPublished(published);
 
@@ -1016,7 +1017,7 @@ namespace WFInfo.Scan
             Notifier.Send(summary, body);
         }
 
-        private static void Print(ScanResult result)
+        private static void Print(ScanResult result, bool saved)
         {
             Console.WriteLine(result.Stage == StageFast || result.Stage == StageDeep
                 ? $"Warframe Info — reward screen scan ({result.Stage} pass)"
@@ -1052,7 +1053,8 @@ namespace WFInfo.Scan
                     Console.WriteLine($"  TAKE: {result.Best.Part} — {FormatPlat(result.Best.Plat)}p");
             }
 
-            Console.WriteLine($"  saved:    {ScanPaths.LatestScan}");
+            // Only what really was saved. [Claude Sonnet 5.5, 2026-11-30]
+            if (saved) Console.WriteLine($"  saved:    {ScanPaths.LatestScan}");
         }
 
         private static Bitmap TryLoad(string path, out string error)
