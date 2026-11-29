@@ -622,7 +622,9 @@ namespace WFInfo.Scan
         internal static void SetError(ScanResult result, string message, string code, Exception failure)
         {
             ErrorInfo info = ErrorInfoFor(code, message, failure, out Exception cause);
-            result.Error = message;
+            // The code comes from the unchanged message; the stored text is
+            // scrubbed. [Claude Sonnet 5.5, 2026-11-30]
+            result.Error = Redact.Text(message);
             result.ErrorCode = info.Code;
             result.ErrorName = info.Name;
             result.ErrorAction = info.Action;

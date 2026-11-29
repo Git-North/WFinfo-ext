@@ -24,10 +24,11 @@ namespace WFInfo.Errors
             @"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
             RegexOptions.CultureInvariant, Timeout);
 
-        // Four dotted octets. Not after "=" or a word/dot, so "Version=1.0.0.0"
-        // in an assembly name stays.
+        // Four dotted octets. Not after a word or dot, and not an assembly name's
+        // "Version=1.0.0.0"; any other "name=<address>" goes.
+        // [Claude Sonnet 5.5, 2026-11-30]
         private static readonly Regex IPv4 = new Regex(
-            @"(?<![\w.=])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\w.])",
+            @"(?<![\w.])(?<!Version=)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\w.])",
             RegexOptions.CultureInvariant, Timeout);
 
         // Colon-separated hex groups; MatchIPv6 drops clock times (12:34:56).
@@ -38,12 +39,13 @@ namespace WFInfo.Errors
         // Any user's home folder (macOS, Linux, Windows), also when $HOME points
         // elsewhere (a test root, or the source paths of a build).
         private static readonly Regex AnyHome = new Regex(
-            @"(?<![\w.~-])(?:/Users/(?!Shared(?:[/\s'"":]|$))[^/\s'"":]+|/home/[^/\s'"":]+|[A-Za-z]:\\Users\\[^\\\s'"":]+)",
+            @"(?<![\w.~-])(?:/Users/(?!Shared(?:[/\s'"":]|$))[^/\s'"":]+|(?:/var)?/home/[^/\s'"":]+|[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s'"":]+)",
             RegexOptions.CultureInvariant, Timeout);
 
-        // An EE.log line: "12.345 Sys [Info]: ...".
+        // An EE.log line: "12.345 Sys [Info]: ...", also after other text on the
+        // same line, which stays. [Claude Sonnet 5.5, 2026-11-30]
         private static readonly Regex LogLine = new Regex(
-            @"^[ \t]*\d+\.\d{3}[ \t]+\w+[ \t]+\[\w+\]:.*$",
+            @"(?<![\w.])\d{1,9}\.\d{3}[ \t]+\w+[ \t]+\[\w+\]:.*$",
             RegexOptions.CultureInvariant | RegexOptions.Multiline, Timeout);
 
         /// <summary>The home directories to write as "~": the user profile and $HOME.</summary>

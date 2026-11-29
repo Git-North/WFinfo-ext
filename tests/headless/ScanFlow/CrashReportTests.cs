@@ -49,6 +49,21 @@ namespace WFInfo.ScanFlow.Tests.Errors
             Assert.Contains("Version=1.0.0.0", clean);
         }
 
+        // The review's strings that slipped through, and text that must stay. If
+        // this fails, personal data can reach a report or record.
+        // [Claude Sonnet 5.5, 2026-11-30]
+        [Theory]
+        [InlineData("publicIp=85.1.2.3", "publicIp=<ip>")]
+        [InlineData("bad line: 12.345 Sys [Info]: Logged in X", "bad line: <EE.log line removed>")]
+        [InlineData("\"C:\\\\Users\\\\Joe\\\\x\"", "\"~\\\\x\"")]
+        [InlineData("C:\\Users\\Joe\\x", "~\\x")]
+        [InlineData("cannot read /var/home/eve/a.png", "cannot read ~/a.png")]
+        [InlineData("Version=1.0.0.0 at 17:16:49 /Users/Shared/s", "Version=1.0.0.0 at 17:16:49 /Users/Shared/s")]
+        public void ScrubClosesTheReviewedGaps(string text, string expected)
+        {
+            Assert.Equal(expected, Redact.Text(text, new[] { "/srv/ann" }));
+        }
+
         [Fact]
         public void FileNameFollowsTheMinecraftLayout()
         {
