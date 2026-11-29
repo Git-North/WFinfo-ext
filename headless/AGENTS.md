@@ -63,6 +63,12 @@ code type-checks without WPF/WinForms/Win32.
   only (swiftc ignores `MACOSX_DEPLOYMENT_TARGET`). The target
   `PublishMacHelper` copies it into the `dotnet publish` folder, also on
   macOS only.
+  Every native binary (the helper, `libwfinfo_layout`, the overlay library)
+  reaches the runner and publish folders only through
+  `native/ReplaceNativeFile.proj`, which gives the destination a new file on
+  macOS (temporary name, then `mv`). Never add a plain `Copy` or `swiftc -o`
+  straight into those folders: an in-place overwrite of a signed binary gets
+  it killed ("Code Signature Invalid").
   The helper MUST build with
   the macOS 15 SDK (Xcode 16) as well as newer ones: code that needs a newer
   SDK goes behind `#if compiler(>=6.2)` (Xcode 26) with a working fallback.
