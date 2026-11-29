@@ -8,6 +8,8 @@
  * `price_cache.json`); the dashboard itself still writes nothing.
  */
 
+import { lookup } from "./errors.ts";
+
 /** A first run compiles the runner, so the default deadline is generous. */
 export const DEFAULT_SCAN_TIMEOUT_MS = 180_000;
 
@@ -72,6 +74,28 @@ function collect(stream: ReadableStream<Uint8Array>): {
 /** POSIX single-quote a value for the shell command line. */
 function quoteArg(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * The catalog code a failed scan command printed: its last "ERROR <code>" line,
+ * else the code at the end of its "no choices:" line; null when it printed
+ * neither. Why only these two shapes: warnings and any other text (EE.log
+ * paths, details) are not the failure. [Claude Sonnet 5.5, 2026-11-30]
+ */
+export function failureCode(output: string): string | null {
+  const code = "([A-Z]{3}-\\d{3}|GEN-[0-9a-f]{6})";
+  for (
+    const pattern of [
+      `^ERROR ${code}\\b`,
+      `^[ \\t]*no choices:.*\\[${code} [^\\]\\r\\n]+\\][ \\t\\r]*$`,
+    ]
+  ) {
+    const found = [...output.matchAll(new RegExp(pattern, "gm"))]
+      .map((match) => match[1])
+      .filter((value) => lookup(value) !== null);
+    if (found.length > 0) return found[found.length - 1];
+  }
+  return null;
 }
 
 export class Scanner {

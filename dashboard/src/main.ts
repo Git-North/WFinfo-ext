@@ -79,7 +79,7 @@ import {
   overlayPageHtml,
   type OverlayState,
 } from "./lib/overlay.ts";
-import { Scanner } from "./lib/scanner.ts";
+import { failureCode, Scanner } from "./lib/scanner.ts";
 import { generated } from "./lib/errors.ts";
 import { defaultScanCommand, macHelperPath } from "./lib/platform.ts";
 import { apiSettings, readSettings, settingsRoute } from "./lib/settings.ts";
@@ -795,8 +795,11 @@ async function scanRun(
       : "The scan command could not be started.";
     const code = outcome.status === "timeout"
       ? "SCN-003"
-      : outcome.status === "ok" || outcome.status === "failed"
+      : outcome.status === "ok"
       ? undefined
+      : outcome.status === "failed"
+      // The runner printed its own code; DSH-002 when it printed none.
+      ? failureCode(outcome.output) ?? "DSH-002"
       : "DSH-001";
 
     // The page script asks for JSON and refreshes the body itself; a plain
