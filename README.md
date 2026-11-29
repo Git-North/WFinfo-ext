@@ -156,8 +156,11 @@ socket, and it does not touch the game.
    Overlay Auto-Pin plugin.
 
 2. Install Rust, so that the build includes the client library: on macOS
-   `brew install rust`; on Linux the flake supplies it. Without Rust the runner
-   builds and scans as usual, and the pin is not available.
+   `brew install rust`; on Linux the flake supplies it. On macOS the whole
+   build needs Rust and fails without it. On Linux a build without Rust
+   succeeds, and the pin is not available. The required version, the first
+   build's internet need and the error text are in
+   [`headless/README.md`](headless/README.md#macos-apple-silicon-no-nix).
 
 3. In the game, open the Steam overlay (Shift+Tab), open its web browser, and
    load the dashboard's overlay page (`http://127.0.0.1:8000/overlay`). The
@@ -250,6 +253,13 @@ each push to `master`, on each pull request, and on manual start
   `libleptonica-1.82.0.so`. The dev shell sets this.
 
 See `headless/README.md` and `dashboard/README.md` for the full details.
+
+## AI disclosure
+
+The changes made in this fork (Git-North) are developed with Claude Code,
+Anthropic's AI coding tool. The code it writes now carries signed comments;
+older code in this fork may not. This is about this fork's changes only, not
+about WFInfo (WFCD) or cernoh's work.
 
 ---
 

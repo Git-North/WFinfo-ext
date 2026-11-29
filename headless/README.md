@@ -48,6 +48,18 @@ dotnet run --project headless -- --scan --no-notify            # capture every d
 dotnet run --project headless -- --scan --watch                # scan on every reward screen
 ```
 
+- **Rust** builds two libraries: the reward layout (`macos/layout`, macOS
+  only) and the overlay plugin client (`native/overlay`). Both crates use the
+  2024 edition, which needs Rust 1.85 or newer, and pin 1.100.0 in
+  `rust-toolchain.toml`: rustup installs that version; a Rust from Homebrew
+  ignores the file and uses its own. Versions between the two are not tested.
+  The first build needs internet for the Rust packages. On Linux, Rust comes
+  from the flake (`nix develop`).
+- Without `cargo`, a macOS build fails with `cargo: command not found` and
+  `error MSB3073: The command "cargo rustc ... macos/layout/Cargo.toml" exited
+  with code 127`. A Linux build succeeds, prints `cargo not found: building
+  without the overlay plugin client (overlay pinning stays off).`, and has no
+  pin. With `cargo` present, a library that does not compile fails the build.
 - The project targets net9.0 and rolls forward to the newest installed runtime
   (`RollForward=Major`), so Homebrew's .NET is enough.
 - `mono-libgdiplus` and `tesseract` are optional. The developer modes
