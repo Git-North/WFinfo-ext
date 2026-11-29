@@ -115,6 +115,8 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
   `lanAccess` true at startup: `0.0.0.0` and `::1`, a console line says so,
   and this machine's addresses and host name pass the Host check. `lanAccess`
   can be changed only from this computer, also with `WFINFO_SCAN_REMOTE=1`.
+- A refused request (400, 403) keeps its status and answers with `code`
+  `HTTP-400`/`HTTP-403` and its text; the HTML failure page shows the block.
 - `POST /settings` follows the `POST /scan/run` guard: same origin only, and
   loopback only unless `WFINFO_SCAN_REMOTE=1`. A form post sets every switch
   (an unchecked box is off) and gets `303` to `/scan`; a JSON body

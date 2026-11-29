@@ -192,7 +192,7 @@ export interface SettingsRouteOptions {
   /** This machine's other names, for the Host check (LAN access on). */
   ownNames?: readonly string[];
   /** The HTML failure page for a form post (view.ts `errorPageHtml`). */
-  errorPage: (message: string) => string;
+  errorPage: (message: string, code?: string) => string;
 }
 
 const jsonResponse = (value: unknown, status = 200): Response =>
@@ -308,16 +308,20 @@ export async function settingsRoute(
   }
 
   const json = wantsJson(req);
-  const fail = (message: string, status: number): Response =>
-    json
-      ? jsonResponse({ ok: false, error: message }, status)
-      : new Response(opts.errorPage(message), {
+  // A refusal (400, 403) names HTTP-<status>; a 500 has its own code.
+  // [Claude Sonnet 5.5, 2026-11-30]
+  const fail = (message: string, status: number): Response => {
+    const code = status < 500 ? `HTTP-${status}` : undefined;
+    return json
+      ? jsonResponse({ ok: false, code, error: message }, status)
+      : new Response(opts.errorPage(message, code), {
         status,
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-store",
         },
       });
+  };
 
   if (!sameOrigin(req)) {
     return fail("This request did not come from the dashboard page.", 403);

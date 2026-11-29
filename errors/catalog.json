@@ -14,6 +14,7 @@
     "DSH": "dashboard",
     "PLG": "overlay plugin socket (reserved for the overlay client crate)",
     "DST": "dataset tools (reserved for the dataset session)",
+    "HTTP": "a request the dashboard refused; the number is the HTTP status",
     "GEN": "generated: an error that has no catalog entry"
   },
   "reserved": {
@@ -97,6 +98,9 @@
     { "code": "PLG-017", "name": "Splinter", "area": "PLG", "severity": "warning", "title": "Plugin socket error", "description": "The socket failed while the request was sent or the answer was read.", "action": "Try again. If it repeats, restart Steam." },
     { "code": "PLG-018", "name": "Misprint", "area": "PLG", "severity": "error", "title": "Invalid overlay request", "description": "The program asked the overlay client for something it cannot send.", "action": "Report this as a bug in WFInfo-ext with the message." },
     { "code": "PLG-019", "name": "Cupboard", "area": "PLG", "severity": "warning", "title": "Overlay library missing", "description": "libwfinfo_overlay (the Rust overlay client) is not next to the runner or cannot be loaded, so overlay pinning is off.", "action": "Build headless/WFInfo.Headless.csproj with Rust installed (macOS: `brew install rust`; Linux: inside `nix develop`)." },
-    { "code": "PLG-020", "name": "Sprocket", "area": "PLG", "severity": "error", "title": "Overlay library unusable", "description": "libwfinfo_overlay loaded, but it gave no answer the runner can read.", "action": "Rebuild headless so the library and the runner match." }
+    { "code": "PLG-020", "name": "Sprocket", "area": "PLG", "severity": "error", "title": "Overlay library unusable", "description": "libwfinfo_overlay loaded, but it gave no answer the runner can read.", "action": "Rebuild headless so the library and the runner match." },
+    { "code": "HTTP-400", "name": "Pebble", "area": "HTTP", "severity": "error", "title": "Request not understood", "description": "The dashboard refused a request that it could not read or that names something it does not know.", "action": "Reload the page and try again; the message says what was wrong." },
+    { "code": "HTTP-403", "name": "Portcullis", "area": "HTTP", "severity": "error", "title": "Request not allowed", "description": "The dashboard refused a request from another page, another host or another computer.", "action": "Use the dashboard on the computer that hosts it, as http://localhost; the message says what was refused." }
+
   ]
 }

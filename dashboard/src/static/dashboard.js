@@ -24,6 +24,12 @@
 (function () {
   "use strict";
 
+  // The dashboard's error code in front of its text. [Claude Sonnet 5.5, 2026-11-30]
+  function withCode(data) {
+    if (!data.error) return "";
+    return data.code ? data.code + ": " + data.error : data.error;
+  }
+
   function $(id) {
     return document.getElementById(id);
   }
@@ -524,7 +530,8 @@
         }
         showScanOutput(data.output || "");
         setScanStatus(
-          data.message || data.error || "The scan failed (HTTP " + resp.status +
+          data.message || withCode(data) ||
+            "The scan failed (HTTP " + resp.status +
               ").",
           true,
         );
@@ -607,7 +614,7 @@
         }
         if (changed) changed.checked = !changed.checked;
         setSettingsStatus(
-          data.error || "The settings were not saved (HTTP " + resp.status +
+          withCode(data) || "The settings were not saved (HTTP " + resp.status +
               ").",
           true,
         );

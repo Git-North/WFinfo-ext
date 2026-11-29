@@ -363,6 +363,7 @@ export function logEventsResponse(
   if (unknown.length > 0) {
     return new Response(
       JSON.stringify({
+        code: "HTTP-400",
         error: `Unknown source: ${unknown.join(", ")}`,
         sources: Object.keys(sources),
       }),

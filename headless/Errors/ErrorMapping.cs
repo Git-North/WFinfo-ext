@@ -18,7 +18,9 @@ namespace WFInfo.Errors
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
 
         private static readonly Regex CodePattern = new Regex(
-            @"^(?:[A-Z]{3}-\d{3}|GEN-[0-9a-f]{6})$",
+            // The area may be longer and the end may be words: HTTP-403 now,
+            // word codes later. [Claude Sonnet 5.5, 2026-11-30]
+            @"^(?:[A-Z]{3,5}-(?:\d{3}|[A-Z][A-Z0-9]{1,15})|GEN-[0-9a-f]{6})$",
             RegexOptions.CultureInvariant, Timeout);
 
         // "[CAP-001] text", "CAP-001 Shutter: text", "CAP-001: text" or the code alone.

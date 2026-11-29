@@ -748,23 +748,20 @@ async function scanRun(
       originHost = null;
     }
     if (originHost === null || originHost !== req.headers.get("host")) {
-      return json(
-        { error: "This request did not come from the dashboard page." },
-        403,
-      );
+      return refused(403, "This request did not come from the dashboard page.");
     }
   }
 
   const host = foreignHost(req, SCAN_REMOTE, ownNames);
   if (host !== null) {
-    return json({ error: foreignHostText(host) }, 403);
+    return refused(403, foreignHostText(host));
   }
   const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE);
   if (remote !== null) {
-    return json({
-      error:
-        `A scan captures the screen of the machine that hosts the dashboard, and ${remote} is another host. Set WFINFO_SCAN_REMOTE=1 to accept scan requests from other hosts.`,
-    }, 403);
+    return refused(
+      403,
+      `A scan captures the screen of the machine that hosts the dashboard, and ${remote} is another host. Set WFINFO_SCAN_REMOTE=1 to accept scan requests from other hosts.`,
+    );
   }
 
   // Claim the slot before the first await: reading the form and the target
@@ -790,8 +787,8 @@ async function scanRun(
     );
     if (!choice.ok) {
       const message = `${choice.error} Scan not started.`;
-      if (!wantsJson(req)) return html(errorPageHtml(message));
-      return json({ error: message }, 400);
+      if (!wantsJson(req)) return html(errorPageHtml(message, "HTTP-400"));
+      return refused(400, message);
     }
 
     const outcome = await scanner.run(choice.capture.args);
@@ -830,6 +827,10 @@ async function scanRun(
     scanStarting = false;
   }
 }
+
+/** A refused request: the status stays, the answer names HTTP-<status>. [Claude Sonnet 5.5, 2026-11-30] */
+const refused = (status: 400 | 403, message: string): Response =>
+  json({ code: `HTTP-${status}`, error: message }, status);
 
 const wantsJson = (req: Request): boolean =>
   (req.headers.get("accept") ?? "").includes("application/json");

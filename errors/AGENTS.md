@@ -16,7 +16,9 @@ what to do. An error without an entry gets a generated code (see below).
 
 ## Format (version 1)
 
-- `areas`: area prefix → meaning. Codes are `<AREA>-<NNN>` (three digits).
+- `areas`: area prefix → meaning. Codes are `<AREA>-<NNN>` (three digits);
+  the area is 3 to 5 letters, and the end may be a word. `HTTP-<status>` is a
+  request the dashboard refused.
 - `reserved`: ranges another component owns. PLG-001..099 belong to the
   overlay client crate; DST-001..099 to the dataset tools.
 - `errors[]`: `code` (unique, never reused), `name` (one neutral word, unique
