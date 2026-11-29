@@ -34,6 +34,9 @@ namespace WFInfo.Scan
 
         private readonly int _processId;
 
+        /// <summary>One writer at a time for latest.json (a scan and a late notice).</summary>
+        private readonly object _writes = new object();
+
         public ScanPublisher(string scansDir)
             : this(scansDir, Environment.ProcessId)
         {
@@ -130,11 +133,17 @@ namespace WFInfo.Scan
         /// </summary>
         public void AddNotice(string scanId, string notice)
         {
-            ScanResult latest = ReadLatest();
-            if (latest == null || latest.ScanId != scanId) return;
-            latest.Notice = notice;
-            File.WriteAllText(PendingRecord, JsonConvert.SerializeObject(latest, Formatting.Indented));
-            File.Move(PendingRecord, LatestPath, overwrite: true);
+            // The overlay calls back from another thread: without the lock the
+            // notice could share the pending file with a publish and put an
+            // older record back over a newer one.
+            lock (_writes)
+            {
+                ScanResult latest = ReadLatest();
+                if (latest == null || latest.ScanId != scanId) return;
+                latest.Notice = notice;
+                File.WriteAllText(PendingRecord, JsonConvert.SerializeObject(latest, Formatting.Indented));
+                File.Move(PendingRecord, LatestPath, overwrite: true);
+            }
         }
 
         /// <summary>
@@ -145,6 +154,14 @@ namespace WFInfo.Scan
         /// tells whether that is the previous record.
         /// </summary>
         public ScanResult Publish(ScanResult attempt, DateTime localTime, out bool keptPrevious)
+        {
+            lock (_writes)
+            {
+                return PublishLocked(attempt, localTime, out keptPrevious);
+            }
+        }
+
+        private ScanResult PublishLocked(ScanResult attempt, DateTime localTime, out bool keptPrevious)
         {
             MarkNothingFound(attempt);
             ScanResult published = Decide(attempt, ReadLatest(), localTime, out keptPrevious);

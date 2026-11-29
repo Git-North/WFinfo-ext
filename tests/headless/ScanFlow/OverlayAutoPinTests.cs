@@ -95,6 +95,59 @@ namespace WFInfo.Tests.ScanPasses
             Assert.Equal(new[] { "pin", "unpin", "pin", "unpin" }, _sent);
         }
 
+        [Fact]
+        public async Task AThrowingFailureReportDoesNotStopLaterCalls()
+        {
+            _ok = false;
+            var pin = new OverlayAutoPin(
+                () => true,
+                command =>
+                {
+                    lock (_sent) _sent.Add(command);
+                    return Task.FromResult(OverlayPinResult.Parse(
+                        "{\"ok\":false,\"error\":{\"code\":\"PLG-006\",\"name\":\"Signpost\",\"message\":\"x\"}}"));
+                },
+                (command, result, record) => throw new InvalidOperationException("report failed"));
+
+            pin.OnPublished(ScanNewsTests.Record("Forma Blueprint"));
+            pin.OnRewardScreenEnded();
+            pin.OnPublished(ScanNewsTests.Record("Lex Prime Barrel"));
+            await pin.FlushAsync();
+
+            Assert.Equal(new[] { "pin", "pin" }, _sent);
+        }
+
+        [Fact]
+        public void ALateNoticeNeverReplacesANewerRecord()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "wfinfo-autopin-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var publisher = new ScanPublisher(dir, processId: 4444);
+                var errors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+                for (int i = 0; i < 300; i++)
+                {
+                    ScanResult older = ScanNewsTests.Record("Forma Blueprint");
+                    older.ScanId = "old-" + i;
+                    publisher.Publish(older, DateTime.Now, out _);
+                    ScanResult newer = ScanNewsTests.Record("Lex Prime Barrel");
+                    newer.ScanId = "new-" + i;
+
+                    Parallel.Invoke(
+                        () => { try { publisher.AddNotice(older.ScanId, "late"); } catch (Exception ex) { errors.Enqueue(ex); } },
+                        () => { try { publisher.Publish(newer, DateTime.Now, out _); } catch (Exception ex) { errors.Enqueue(ex); } });
+
+                    Assert.Empty(errors);
+                    Assert.Equal(newer.ScanId, publisher.ReadLatest().ScanId);
+                }
+            }
+            finally
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
         [Theory]
         [InlineData("1.0 Sys [Info]: MatchingService::EndSession", "MatchingService::EndSession")]
         [InlineData("2.0 Script [Info]: Relic timer closed", "Relic timer closed")]

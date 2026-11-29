@@ -100,7 +100,20 @@ namespace WFInfo.Scan
                 Volatile.Write(ref _ourPin, true);
             }
 
-            if (!result.Ok) _onFailure(command, result, record);
+            if (!result.Ok) Report(command, result, record);
+        }
+
+        /// <summary>A failing report must not stop the calls after it (the chain runs them in order).</summary>
+        private void Report(string command, OverlayPinResult result, ScanResult record)
+        {
+            try
+            {
+                _onFailure(command, result, record);
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                Main.AddLog($"Overlay {command} failed ({result.ErrorCode}) and could not be reported: {ex.Message}");
+            }
         }
     }
 }
