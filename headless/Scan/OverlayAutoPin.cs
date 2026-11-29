@@ -262,7 +262,9 @@ namespace WFInfo.Scan
             {
                 ErrorInfo info = ErrorCatalog.ForException(ex);
                 Main.AddLog($"Overlay {command} threw: {ex.Message}");
-                return OverlayPinResult.Failure(info.Code, info.Name, ex.Message);
+                OverlayPinResult failed = OverlayPinResult.Failure(info.Code, info.Name, ex.Message);
+                failed.Cause = ex; // the stack would be lost here
+                return failed;
             }
         }
 

@@ -40,6 +40,9 @@ namespace WFInfo.Scan
         /// </summary>
         public JObject Reply { get; }
 
+        /// <summary>The exception behind a GEN- failure caught in .NET, kept for its crash report; else null. [Claude Sonnet 5.5, 2026-11-30]</summary>
+        internal Exception Cause { get; set; }
+
         /// <summary>
         /// True when this call changed the pin of <paramref name="window"/>.
         /// After a pin, false means the user had pinned it already: leave it

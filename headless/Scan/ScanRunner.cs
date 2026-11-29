@@ -55,6 +55,21 @@ namespace WFInfo.Scan
             ErrorInfo info = ErrorCatalog.Get(result.ErrorCode);
             string head = $"Overlay {command} failed: {result.ErrorCode} {result.ErrorName}";
             Console.Error.WriteLine("WARNING: " + head + (info == null ? string.Empty : $" — {info.Title}. {info.Action}"));
+            // A GEN- code is not in the catalog and has a crash report, from the
+            // exception when there is one, else from what the library reported.
+            // The notice goes out also when no report can be written.
+            // [Claude Sonnet 5.5, 2026-11-30]
+            if (result.ErrorCode != null && result.ErrorCode.StartsWith("GEN-", StringComparison.Ordinal))
+            {
+                Exception cause = result.Cause ??
+                    new ScanFailure(result.ErrorCode, result.Message) { ReportedName = result.ErrorName };
+                string report = CrashReport.Write(cause, "overlay", ErrorCatalog.ForException(cause));
+                if (report != null)
+                {
+                    Console.Error.WriteLine($"WARNING: {head}; crash report: {report}");
+                    head += "; crash report: " + report;
+                }
+            }
             Main.AddLog(head);
             if (record == null) return;
             try
@@ -469,8 +484,15 @@ namespace WFInfo.Scan
             if (deep.Error != null)
             {
                 chosen = fast.Accepted;
-                ErrorInfo info = ErrorInfoFor(deep.ErrorCode, deep.Error, deep.Failure, out _);
+                ErrorInfo info = ErrorInfoFor(deep.ErrorCode, deep.Error, deep.Failure, out Exception cause);
                 deepRecord.Notice = $"Deep pass failed ({info.Code} {info.Name}); this is the fast result";
+                // Every GEN- code has a crash report, also when the record keeps
+                // the fast result. [Claude Sonnet 5.5, 2026-11-30]
+                if (info.Generated)
+                {
+                    deepRecord.CrashReport = CrashReport.Write(cause, "scan", info);
+                    if (deepRecord.CrashReport != null) deepRecord.Notice += "; crash report: " + deepRecord.CrashReport;
+                }
                 Main.AddLog("Deep pass failed: " + deep.Error);
             }
             else if (deep.Parts.Count < fast.Accepted.Parts.Count)

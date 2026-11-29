@@ -103,6 +103,27 @@ namespace WFInfo.Headless.Tests
             Assert.Empty(Leftovers());
         }
 
+        // Fails if a deep pass with a GEN- code writes no crash report: errors/AGENTS.md
+        // promises one for every GEN- code. [Claude Sonnet 5.5, 2026-11-30]
+        [MacSandboxFact]
+        public async Task An_uncoded_deep_failure_after_a_good_fast_read_has_a_crash_report()
+        {
+            using var fake = new FakeCaptureHelper();
+            fake.Answer("fast", _screen.Reading, withLines: true);
+            fake.Write("fail-file", "the accurate read broke");
+
+            (int exit, string output) = await Scan(fake, "5");
+
+            Assert.True(exit == 0, output);
+            JObject record = History().Last();
+            string report = (string)record["CrashReport"];
+            Assert.NotNull(report);
+            Assert.Contains("(GEN-", (string)record["Notice"]);
+            Assert.EndsWith("; crash report: " + report, (string)record["Notice"]);
+            Assert.Equal(Path.GetFileName(report), Path.GetFileName(Assert.Single(
+                Directory.GetFiles(Path.Combine(Sandbox.AppDir, "crash-reports")))));
+        }
+
         [MacSandboxFact]
         public async Task A_failing_accurate_read_keeps_looking_and_its_failure_reaches_the_record()
         {
