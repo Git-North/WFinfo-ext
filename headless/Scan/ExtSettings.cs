@@ -142,7 +142,10 @@ namespace WFInfo.Scan
             switch (version.Type)
             {
                 case JTokenType.Integer:
-                    return version.Value<long>() == CurrentVersion;
+                    // Why no Value<long>(): Newtonsoft holds a larger integer as
+                    // BigInteger, and converting that throws; it is simply not 1.
+                    // [Claude Sonnet 5.5, 2026-11-29]
+                    return version is JValue value && value.Value is long number && number == CurrentVersion;
                 case JTokenType.Float:
                     // JSON has one number type: 1.0 is the same value as 1. The
                     // match is exact on purpose (the dashboard compares with ===):

@@ -101,6 +101,22 @@ namespace WFInfoExt.Tests.Settings
             Assert.Null(settings.WarningCode);
         }
 
+        // Fails if an odd version number can throw out of Load again, which ends the
+        // watch. [Claude Sonnet 5.5, 2026-11-29]
+        [Theory]
+        [InlineData("99999999999999999999")]
+        [InlineData("-1")]
+        [InlineData("1e400")]
+        public void AnOutOfRangeVersionIsUnreadableAndNeverThrows(string version)
+        {
+            using var dir = new TempAppDir();
+            dir.Write("{\"version\":" + version + ",\"overlayPin\":true}");
+            ExtSettings settings = ExtSettings.Load(dir.SettingsPath);
+            Assert.False(settings.OverlayPin);
+            Assert.False(settings.Notifications);
+            Assert.Equal("SET-001", settings.WarningCode);
+        }
+
         [Fact]
         public void ReadsTheDashboardFormat()
         {
