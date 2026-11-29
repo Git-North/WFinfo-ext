@@ -80,6 +80,44 @@ namespace WFInfo.Tests.ScanPasses
             Assert.Equal(0, _marker.Writes);
         }
 
+        // For each end line: if this fails, a window the user pinned before the
+        // reward screen is taken away. [Claude Sonnet 5.5, 2026-11-30]
+        [Theory]
+        [InlineData("2.0 Script [Info]: Relic timer closed")]
+        [InlineData("3.0 Sys [Info]: MatchingService::EndSession")]
+        public async Task AnEndLineNeverUnpinsTheUsersPin(string line)
+        {
+            _plugin.Pinned = true;
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            Assert.NotNull(EeLog.MatchRewardEnd(line)); // what makes the watch call this
+            pin.OnRewardScreenEnded();
+            await pin.FlushAsync();
+
+            Assert.Equal(0, _plugin.Count("unpin"));
+            Assert.True(_plugin.Pinned);
+        }
+
+        // Both lines can come for one screen. After ours is off, a pin the user
+        // then makes must survive the second line and the exit.
+        // [Claude Sonnet 5.5, 2026-11-30]
+        [Fact]
+        public async Task AUsersLaterPinSurvivesTheSecondEndLine()
+        {
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            pin.OnRewardScreenEnded(); // "Relic timer closed": ours goes off
+            await pin.IdleAsync();
+            Assert.False(_plugin.Pinned);
+
+            _plugin.Pinned = true; // the user
+            pin.OnRewardScreenEnded(); // MatchingService::EndSession
+            await pin.FlushAsync();
+
+            Assert.Equal(1, _plugin.Count("unpin"));
+            Assert.True(_plugin.Pinned);
+        }
+
         [Fact]
         public async Task AFailedListMeansNoPinAndIsReportedAsTheFailedPin()
         {
