@@ -31,6 +31,36 @@ namespace WFInfo.Tests.ScanPasses
             return _publisher.Publish(attempt, At1432, out kept);
         }
 
+        // A killed scan's screenshot: if this fails, it stays on disk for good, or a
+        // live scan's capture (or last.png) is deleted. [Claude Sonnet 5.5, 2026-11-29]
+        [Fact]
+        public void CapturesOfKilledScansAreDeletedAndOthersStay()
+        {
+            int dead;
+            using (var process = System.Diagnostics.Process.Start("dotnet", "--version"))
+            {
+                process.WaitForExit();
+                dead = process.Id;
+            }
+            string Touch(string name, int minutesOld = 0)
+            {
+                string path = Path.Combine(_dir, name);
+                File.WriteAllText(path, "x");
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-minutesOld));
+                return path;
+            }
+            string orphan = Touch($"capture-{dead}-1.png");
+            string ownOld = Touch("capture-4242-1.png", 11);
+            string[] kept = { Touch("capture-4242-2.png"), Touch("capture-x-1.png", 11), Touch("last.png", 11),
+                Touch($"capture-{dead}-1.png.bak", 11) };
+
+            _publisher.DeleteStalePending();
+
+            Assert.False(File.Exists(orphan));
+            Assert.False(File.Exists(ownOld));
+            Assert.All(kept, path => Assert.True(File.Exists(path), path));
+        }
+
         private ScanResult Latest() =>
             JsonConvert.DeserializeObject<ScanResult>(File.ReadAllText(_publisher.LatestPath));
 

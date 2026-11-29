@@ -234,7 +234,8 @@ code type-checks without WPF/WinForms/Win32.
   per-process temporary names in `scans/` (`last.png.<pid>.tmp`,
   `latest.json.<pid>.tmp`), then rename the screenshot and the record last.
   Never write either file in place. Stale `.tmp` files (owner process gone,
-  or older than 10 minutes) are deleted at the next scan start.
+  or older than 10 minutes) are deleted at the next scan start, and so are
+  captures (`capture-<pid>-<n>.png`, exactly that name) under the same rule.
 - `ExtSettings` (`<app dir>/wfinfo-ext-settings.json`,
   `{"version":1,"notifications":false,"overlayPin":false}`): the runner only
   reads it, never writes it (the dashboard owns the write). Call

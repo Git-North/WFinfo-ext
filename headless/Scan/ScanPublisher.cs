@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using WFInfo.Errors;
 
@@ -248,13 +249,16 @@ namespace WFInfo.Scan
         /// process is gone, and any older than ten minutes. A scan still running
         /// in another process keeps its own.
         /// </summary>
+        // Also removes captures (screenshots) that a killed scan left. Why the same
+        // rule as for .tmp files, and a strict name: a live scan keeps its file, and
+        // nothing else in the folder is ever touched. [Claude Sonnet 5.5, 2026-11-29]
         public void DeleteStalePending()
         {
             DateTime cutoff = DateTime.UtcNow.AddMinutes(-10);
             FileInfo[] pendingFiles;
             try
             {
-                pendingFiles = new DirectoryInfo(ScansDir).GetFiles("*.tmp");
+                pendingFiles = new DirectoryInfo(ScansDir).GetFiles();
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -265,16 +269,32 @@ namespace WFInfo.Scan
             {
                 // last.png.<pid>.tmp / latest.json.<pid>.tmp
                 string name = pending.Name;
-                if (!name.StartsWith("last.png.", StringComparison.Ordinal) &&
-                    !name.StartsWith("latest.json.", StringComparison.Ordinal))
+                string owner;
+                Match capture = CaptureName.Match(name);
+                if (capture.Success)
+                {
+                    owner = capture.Groups[1].Value;
+                }
+                else if (name.EndsWith(".tmp", StringComparison.Ordinal) &&
+                    (name.StartsWith("last.png.", StringComparison.Ordinal) ||
+                     name.StartsWith("latest.json.", StringComparison.Ordinal)))
+                {
+                    string[] parts = name.Split('.');
+                    owner = parts.Length >= 4 ? parts[parts.Length - 2] : null;
+                }
+                else
+                {
                     continue;
-                string[] parts = name.Split('.');
-                bool ownerGone = parts.Length >= 4 &&
-                    int.TryParse(parts[parts.Length - 2], NumberStyles.None, CultureInfo.InvariantCulture, out int pid) &&
+                }
+                bool ownerGone = int.TryParse(owner, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) &&
                     pid != _processId && !ProcessRunning(pid);
                 if (ownerGone || pending.LastWriteTimeUtc < cutoff) TryDelete(pending.FullName);
             }
         }
+
+        // ScanRunner.NextCapturePath's names. [Claude Sonnet 5.5, 2026-11-29]
+        private static readonly Regex CaptureName = new Regex(@"\Acapture-(\d+)-\d+\.png\z",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
         private static bool ProcessRunning(int pid)
         {
