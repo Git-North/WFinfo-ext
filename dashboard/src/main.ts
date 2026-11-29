@@ -86,6 +86,8 @@ import { apiSettings, readSettings, settingsRoute } from "./lib/settings.ts";
 import {
   denoRunner,
   discoverTargets,
+  foreignHost,
+  foreignHostText,
   remoteClient,
   resolveCapture,
   type ScanTargets,
@@ -692,11 +694,12 @@ function apiScanEvents(req: Request): Response {
 
 /** The scan page's display/window lists; `?refresh=1` skips the short memo. */
 async function apiScanTargets(
+  req: Request,
   url: URL,
   info?: Deno.ServeHandlerInfo,
 ): Promise<Response> {
   const refresh = url.searchParams.get("refresh") === "1";
-  return json(toOptions(await clientTargets(info, refresh)));
+  return json(toOptions(await clientTargets(req, info, refresh)));
 }
 
 /**
@@ -704,10 +707,12 @@ async function apiScanTargets(
  * gets them, unless WFINFO_SCAN_REMOTE is set. Another host gets a note.
  */
 async function clientTargets(
+  req: Request,
   info?: Deno.ServeHandlerInfo,
   force = false,
 ): Promise<ScanTargets> {
-  const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE);
+  const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE) ??
+    foreignHost(req, SCAN_REMOTE);
   return remote === null
     ? await captureTargets(force)
     : withheldTargets(remote);
@@ -747,6 +752,10 @@ async function scanRun(
     }
   }
 
+  const host = foreignHost(req, SCAN_REMOTE);
+  if (host !== null) {
+    return json({ error: foreignHostText(host) }, 403);
+  }
   const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE);
   if (remote !== null) {
     return json({
@@ -926,7 +935,7 @@ async function handler(
       return html(
         scanPageHtml(
           scanState(),
-          toOptions(await clientTargets(info)),
+          toOptions(await clientTargets(req, info)),
           await readSettings(APP_DIR),
         ),
       );
@@ -975,7 +984,9 @@ async function handler(
     if (path === "/api/ocr-runs") return apiOcrRuns();
     if (path === "/api/scan") return apiScan(url);
     if (path === "/api/scan/events") return apiScanEvents(req);
-    if (path === "/api/scan/targets") return await apiScanTargets(url, info);
+    if (path === "/api/scan/targets") {
+      return await apiScanTargets(req, url, info);
+    }
     if (path === "/api/settings") return await apiSettings(APP_DIR);
 
     if (path.startsWith("/govuk/")) {

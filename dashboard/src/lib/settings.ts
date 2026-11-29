@@ -15,7 +15,7 @@
  * missing switch is off.
  */
 
-import { remoteClient } from "./targets.ts";
+import { foreignHost, foreignHostText, remoteClient } from "./targets.ts";
 
 export const SETTINGS_FILE = "wfinfo-ext-settings.json";
 export const SETTINGS_VERSION = 1;
@@ -309,6 +309,8 @@ export async function settingsRoute(
   if (!sameOrigin(req)) {
     return fail("This request did not come from the dashboard page.", 403);
   }
+  const host = foreignHost(req, opts.allowRemote);
+  if (host !== null) return fail(foreignHostText(host), 403);
   const remote = remoteClient(opts.remoteAddr, opts.allowRemote);
   if (remote !== null) {
     return fail(

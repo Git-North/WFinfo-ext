@@ -169,6 +169,10 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
   lists and a note that says why. `remoteClient` in `src/lib/targets.ts` is
   the one loopback check for the lists and for `POST /scan/run`. The server
   listens on all interfaces (`Deno.serve` without `hostname`).
+- Host check (`foreignHost` in `targets.ts`): `POST /scan/run`,
+  `POST /settings` and the window lists also refuse a request whose Host header
+  is not a name of this machine (DNS rebinding), unless `WFINFO_SCAN_REMOTE=1`.
+  A reverse proxy or host alias needs that variable.
 - Log views are event-driven: `GET /api/logs/events` sends `event: change`
   with `{"source": "debug.log" | "ocr_runs" | "scan"}` on each change
   (`dashboardSources` in `src/lib/logwatch.ts`; `scan` is

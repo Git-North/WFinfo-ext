@@ -122,7 +122,7 @@ scan record and screenshot; the runner writes them.
 |---|---|
 | `WFINFO_SCAN_CMD` | Shell command that runs one scan, instead of the default. |
 | `WFINFO_SCAN_ROOT` | Checkout the default command builds the runner from. |
-| `WFINFO_SCAN_REMOTE` | Set to `1` to accept scan requests from another host, and to show it the display and window lists. Default: loopback only. |
+| `WFINFO_SCAN_REMOTE` | Set to `1` to accept scan requests from another host, and to show it the display and window lists. Default: loopback only. Also needed when the dashboard is reached under another name (a reverse proxy or a host alias): scan, settings and window-list requests must name `localhost`, `127.0.0.1` or `[::1]` in their Host header. |
 
 The dashboard has no login. A scan is accepted only from the page itself (no
 cross-site post) and, by default, only from the host that serves the page.
