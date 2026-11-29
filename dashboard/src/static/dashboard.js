@@ -14,8 +14,8 @@
  *   form posts to /scan/run with the chosen display or window; the script
  *   keeps the button busy until the scan answers and then refreshes the body.
  *   "Refresh lists" re-reads the host's displays and windows.
- * - Scan settings: each switch change posts the form to /settings with fetch
- *   (no reload) and the "Save settings" button is hidden. Without the script
+ * - Scan settings: each switch change posts that switch to /settings with
+ *   fetch (no reload) and the "Save settings" button is hidden. Without the script
  *   the button posts the form and the server redirects back to /scan.
  *
  * Polling pauses while the tab is hidden; an event stream stays open. All
@@ -575,15 +575,26 @@
     var i;
     for (i = 0; i < boxes.length; i++) boxes[i].disabled = true;
     setSettingsStatus("Saving…", false);
-    // The form body carries every switch, exactly like the plain form post.
-    var body = new URLSearchParams();
-    for (i = 0; i < boxes.length; i++) {
-      if (boxes[i].checked) body.set(boxes[i].name, "on");
+    // One change posts only its own switch, so a tab that is out of date cannot
+    // put the others back. Without a changed box the form body carries every
+    // switch, like the plain form post. [Claude Sonnet 5.5, 2026-11-30]
+    var headers = { Accept: "application/json" };
+    var body;
+    if (changed) {
+      var patch = {};
+      patch[changed.name] = changed.checked;
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(patch);
+    } else {
+      body = new URLSearchParams();
+      for (i = 0; i < boxes.length; i++) {
+        if (boxes[i].checked) body.set(boxes[i].name, "on");
+      }
     }
 
     fetch(form.action, {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: headers,
       body: body,
     }).then(function (resp) {
       return resp.json().catch(function () {
