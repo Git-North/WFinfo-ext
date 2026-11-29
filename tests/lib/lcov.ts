@@ -28,6 +28,18 @@ export function parseLcov(text: string): LineHits {
   return files;
 }
 
+/** Alphabetical order that is the same on every machine (fixed locale). */
+export function byName(a: string, b: string): number {
+  return a.localeCompare(b, "en");
+}
+
+/** The path without trailing "/" (a loop: no backtracking regular expression). */
+export function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end--;
+  return path.slice(0, end);
+}
+
 function escapeXml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -38,9 +50,9 @@ function escapeXml(value: string): string {
  * Files outside `root` (SDK or toolchain sources) are left out.
  */
 export function toSonarGeneric(files: LineHits, root: string): string {
-  const prefix = root.replaceAll("\\", "/").replace(/\/*$/, "/");
+  const prefix = trimTrailingSlashes(root.replaceAll("\\", "/")) + "/";
   const out = ['<coverage version="1">'];
-  const paths = [...files.keys()].sort();
+  const paths = [...files.keys()].sort(byName);
   for (const path of paths) {
     const normal = path.replaceAll("\\", "/");
     if (!normal.startsWith(prefix)) continue;

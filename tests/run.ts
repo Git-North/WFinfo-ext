@@ -11,15 +11,43 @@
  *   swift      tests/swift against the built wfinfo-mac (macOS only)
  *   dotnet     tests/headless in a sandbox app-data folder
  *
+ * Each suite has a time limit (LIMIT_MINUTES; WFINFO_SUITE_LIMIT_MINUTES sets
+ * one limit for all). A suite past it is stopped with its child processes, and
+ * the other suites still run.
+ *
  * With --coverage the folder gets one report per language and `sonar.args`,
  * the SonarQube scanner arguments for the reports that exist (one per line).
  * It needs cargo-llvm-cov and the llvm-tools component for Rust.
  */
 
-import { lineTotals, parseLcov, toSonarGeneric } from "./lib/lcov.ts";
+import {
+  byName,
+  lineTotals,
+  parseLcov,
+  toSonarGeneric,
+  trimTrailingSlashes,
+} from "./lib/lcov.ts";
+import { killRunning, runLimited } from "./lib/process.ts";
 
 const SUITES = ["scripts", "dashboard", "rust", "swift", "dotnet"] as const;
 type Suite = (typeof SUITES)[number];
+
+/**
+ * Minutes each step may take, well above its normal time (seconds to a minute
+ * or two). The SonarQube job allows 30 minutes for all of it and the scan.
+ */
+const LIMIT_MINUTES: Record<string, number> = {
+  "build the instrumented helper": 8,
+  scripts: 5,
+  dashboard: 5,
+  rust: 10,
+  swift: 8,
+  dotnet: 10,
+  "swift coverage report": 3,
+};
+
+/** When the running step must end (epoch ms). */
+let deadline: number | undefined;
 
 const ROOT = new URL("../", import.meta.url);
 const root = fromUrl(ROOT);
@@ -29,7 +57,7 @@ const darwin = Deno.build.os === "darwin";
 function fromUrl(url: URL): string {
   let path = decodeURIComponent(url.pathname);
   if (Deno.build.os === "windows") path = path.replace(/^\//, "");
-  return path.replace(/\/+$/, "");
+  return trimTrailingSlashes(path);
 }
 
 function at(...parts: string[]): string {
@@ -51,24 +79,18 @@ interface RunOptions {
   env?: Record<string, string>;
 }
 
-/** Runs a command with its output on the terminal; throws when it fails. */
+/** Runs a command with its output on the terminal, inside the step's limit. */
 async function run(
   command: string,
   args: string[],
   options: RunOptions = {},
 ): Promise<void> {
   console.log(`$ ${command} ${args.join(" ")}`);
-  const status = await new Deno.Command(command, {
-    args,
+  await runLimited(command, args, {
     cwd: options.cwd ?? root,
     env: options.env,
-    stdin: "null",
-    stdout: "inherit",
-    stderr: "inherit",
-  }).spawn().status;
-  if (!status.success) {
-    throw new Error(`${command} ${args[0]} exited with ${status.code}`);
-  }
+    limitMs: deadline === undefined ? undefined : deadline - Date.now(),
+  });
 }
 
 /** Runs a command and returns its standard output. */
@@ -99,7 +121,7 @@ async function filesBelow(dir: string, name: RegExp): Promise<string[]> {
     if (entry.isDirectory) found.push(...await filesBelow(path, name));
     else if (name.test(entry.name)) found.push(path);
   }
-  return found.sort();
+  return found.sort(byName);
 }
 
 // ---- suites ----------------------------------------------------------------
@@ -147,7 +169,7 @@ async function crates(): Promise<string[]> {
     "Cargo.toml",
     "*/Cargo.toml",
   ]);
-  return listed.split("\n").filter((line) => line !== "").sort();
+  return listed.split("\n").filter((line) => line !== "").sort(byName);
 }
 
 async function rust(coverage: string | undefined): Promise<void> {
@@ -228,6 +250,8 @@ async function swiftReport(
   await run(await find("llvm-profdata"), [
     "merge",
     "--sparse",
+    // A stopped test can leave one unreadable profile; keep the others.
+    "--failure-mode=all",
     `--input-files=${list}`,
     "-o",
     merged,
@@ -256,6 +280,7 @@ const TEST_PROJECT = "tests/headless/WFInfo.Headless.Tests.csproj";
  */
 async function dotnet(
   coverage: string | undefined,
+  work: string,
   extra: Record<string, string>,
 ): Promise<void> {
   await run("dotnet", ["build", TEST_PROJECT, "--nologo", "-v:q"]);
@@ -267,14 +292,24 @@ async function dotnet(
     });
     await Deno.mkdir(`${sandbox}/.config`);
     const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "";
-    const args = ["test", TEST_PROJECT, "--no-build", "--nologo"];
+    const args = [
+      "test",
+      TEST_PROJECT,
+      "--no-build",
+      "--nologo",
+      // Stops a test that hangs and prints its name.
+      "--blame-hang-timeout",
+      "5min",
+      "--blame-hang-dump-type",
+      "none",
+      "--results-directory",
+      coverage ? `${coverage}/dotnet` : `${work}/dotnet-results`,
+    ];
     if (coverage) {
       args.push(
         "--collect:XPlat Code Coverage",
         "--settings",
         "tests/headless/coverage.runsettings",
-        "--results-directory",
-        `${coverage}/dotnet`,
       );
     }
     await run("dotnet", args, {
@@ -373,15 +408,35 @@ if (import.meta.main) {
 
   const work = await Deno.makeTempDir({ prefix: "wfinfo-tests-" });
   const failed: string[] = [];
+  const forced = Number(Deno.env.get("WFINFO_SUITE_LIMIT_MINUTES") || NaN);
   const attempt = async (name: string, body: () => Promise<void>) => {
     console.log(`\n==== ${name} ====`);
+    const started = Date.now();
+    deadline = started + (forced > 0 ? forced : LIMIT_MINUTES[name]) * 60_000;
+    let result = "passed";
     try {
       await body();
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       failed.push(name);
+      result = "FAILED";
+    } finally {
+      deadline = undefined;
     }
+    const seconds = Math.round((Date.now() - started) / 1000);
+    console.log(`==== ${name}: ${result} after ${seconds} s ====`);
   };
+
+  // Each command leads its own process group on Unix, so a Ctrl-C or a
+  // cancelled CI step must be passed on.
+  if (Deno.build.os !== "windows") {
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      Deno.addSignalListener(signal, () => {
+        killRunning();
+        Deno.exit(130);
+      });
+    }
+  }
 
   try {
     const profiles = `${work}/profiles`;
@@ -418,7 +473,7 @@ if (import.meta.main) {
           case "dotnet":
             // The .NET scan tests drive the same helper, so they add to its
             // coverage. Without a coverage build they use the runner's own.
-            return await dotnet(coverage, {
+            return await dotnet(coverage, work, {
               ...(coverage && helper
                 ? { ...profileEnv, WFINFO_TEST_HELPER: helper }
                 : {}),
