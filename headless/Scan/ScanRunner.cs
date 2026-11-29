@@ -276,8 +276,9 @@ namespace WFInfo.Scan
 
         /// <summary>
         /// One Vision pass over the candidates, with the re-capture loop: each
-        /// candidate (a file, a window, or every display, main first) is one
-        /// helper call through <paramref name="read"/>. The attempt with the
+        /// candidate (a file, a window, or every display, main first) is read
+        /// once through <paramref name="read"/>, which may call the helper more
+        /// than once. [Claude Sonnet 5.5, 2026-11-29] The attempt with the
         /// most parts wins; while nothing is found, the newest capture of the
         /// first candidate that worked wins (the panel may appear late). Only
         /// the winner keeps its capture; every other capture is deleted.
@@ -298,6 +299,9 @@ namespace WFInfo.Scan
                     VisionRewardScan.Attempt attempt = read(candidate, file);
                     if (attempt.Error != null)
                     {
+                        // A read that failed after its capture (the layout step) still has the PNG.
+                        // Why delete here: nothing else knows its path. [Claude Sonnet 5.5, 2026-11-29]
+                        TryDelete(attempt.SavedPng);
                         selection.LastFailed = attempt;
                         continue;
                     }
@@ -359,23 +363,53 @@ namespace WFInfo.Scan
         }
 
         /// <summary>
-        /// The automatic scan: a FAST pass (Vision fast mode, no tiles, one read
-        /// at the known or estimated UI scale) with the re-capture loop, then
-        /// always a DEEP pass (accurate mode, tiles, the unknown-scale second
-        /// pass) on the same capture, read back from its file. The fast record
-        /// is published at once when it has parts; the deep record, same
-        /// ScanId, replaces it. The deep record keeps the fast parts when the
-        /// deep pass reads fewer or fails. The deep record follows the
-        /// keep-last-good rule like a manual scan.
+        /// One turn of the two-pass loop on one candidate: the fast read, and,
+        /// when it gives no part, at once the accurate read of the same capture.
+        /// Returns the accurate attempt (not marked Fast) when that read worked;
+        /// it then owns the capture. When it failed, returns the empty fast
+        /// attempt with <see cref="VisionRewardScan.Attempt.FailedAccurate"/>.
+        /// Why every empty turn: fast mode reads nothing at small UI scales, and
+        /// waiting for the end of the budget answered after the reward choice.
+        /// [Claude Sonnet 5.5, 2026-11-29]
+        /// </summary>
+        private VisionRewardScan.Attempt ReadFastThenAccurate(CaptureCandidate candidate, string file)
+        {
+            VisionRewardScan.Attempt fast = _visionLayout.RunFast(candidate.Output, candidate.Window, file, NextCapturePath);
+            if (fast.Error == null && fast.Parts.Count > 0) return fast;
+            string image = file ?? fast.SavedPng;
+            if (image == null) return fast; // nothing was captured
+
+            VisionRewardScan.Attempt accurate = _visionLayout.Run(null, null, image, null);
+            if (accurate.Error != null && fast.Error == null)
+            {
+                fast.FailedAccurate = accurate;
+                return fast;
+            }
+
+            // A read of a file saves no PNG: the capture stays the fast read's.
+            accurate.SavedPng = fast.SavedPng;
+            return accurate;
+        }
+
+        /// <summary>
+        /// The automatic scan: the re-capture loop reads each capture in Vision's
+        /// fast mode (no tiles, one read at the known or estimated UI scale), and
+        /// reads it again accurately at once when fast finds nothing. When fast
+        /// found parts, its record is published, then always a DEEP pass
+        /// (accurate mode, tiles, the unknown-scale second pass) on the same
+        /// capture; the deep record, same ScanId, replaces it, and keeps the
+        /// fast parts when the deep pass reads fewer or fails. When the loop's
+        /// answer came from an accurate read, that read is the deep pass: one
+        /// record. The deep record follows the keep-last-good rule like a manual
+        /// scan. [Claude Sonnet 5.5, 2026-11-29]
         /// </summary>
         private async Task<int> RunVisionPassesAsync(Func<string, ScanResult> newRecord, DateTime startedUtc, Stopwatch watch, bool notify)
         {
             Selection fast = await SelectAsync(
-                startedUtc.AddSeconds(_options.WaitSeconds),
-                (candidate, file) => _visionLayout.RunFast(candidate.Output, candidate.Window, file, NextCapturePath)).ConfigureAwait(false);
+                startedUtc.AddSeconds(_options.WaitSeconds), ReadFastThenAccurate).ConfigureAwait(false);
 
             ScanResult fastRecord = null;
-            if (fast.Accepted != null && fast.Accepted.Parts.Count > 0)
+            if (fast.Accepted != null && fast.Accepted.Fast && fast.Accepted.Parts.Count > 0)
             {
                 fastRecord = newRecord(StageFast);
                 FillVision(fastRecord, fast, fast.Accepted);
@@ -393,7 +427,13 @@ namespace WFInfo.Scan
                 return Complete(deepRecord, watch, notify);
             }
 
-            VisionRewardScan.Attempt deep = _visionLayout.Run(null, null, image, null);
+            // An answer that is not a fast read is the deep pass already, and an
+            // empty fast read comes here only with its accurate read's failure.
+            // Why reuse them: the same image would give the same result, later.
+            // [Claude Sonnet 5.5, 2026-11-29]
+            VisionRewardScan.Attempt deep = !fast.Accepted.Fast
+                ? fast.Accepted
+                : fast.Accepted.FailedAccurate ?? _visionLayout.Run(null, null, image, null);
             VisionRewardScan.Attempt chosen = deep;
             if (deep.Error != null && fast.Accepted.Parts.Count == 0)
             {

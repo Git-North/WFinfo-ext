@@ -85,6 +85,13 @@ namespace WFInfo.MacOS
 
             /// <summary>True for a fast pass (Vision fast mode, no tiles).</summary>
             public bool Fast { get; set; }
+
+            /// <summary>
+            /// On an empty fast attempt: the accurate read of its capture, which
+            /// failed. Why kept: that failure is the deep result if no later
+            /// capture reads better. [Claude Sonnet 5.5, 2026-11-29]
+            /// </summary>
+            public Attempt FailedAccurate { get; set; }
         }
 
         /// <summary>

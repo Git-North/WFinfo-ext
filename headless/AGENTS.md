@@ -203,7 +203,10 @@ code type-checks without WPF/WinForms/Win32.
   (`RunWatchAsync`, `Trigger: "watch"`) runs a fast pass
   (`VisionRewardScan.RunFast`: `rewards --fast`, which reads no tiles; one
   read at the known or last estimated UI scale) with the re-capture loop and
-  publishes it (`Stage: "fast"`) when it has parts. Then ALWAYS a deep pass
+  publishes it (`Stage: "fast"`) when it has parts. An empty fast read is
+  followed in the same turn by the accurate read of that capture, so a screen
+  that fast mode cannot read is never answered later than by accurate reads
+  alone; that answer is the one deep record. Then ALWAYS a deep pass
   on the same capture (`--file`, accurate, tiles, unknown-scale second pass),
   published with the same `ScanId` (`Stage: "deep"`). The deep record never
   shows fewer parts than the fast one. Manual scans (`Trigger: "manual"`)

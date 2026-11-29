@@ -240,9 +240,13 @@ On macOS a triggered scan has two passes. Both records have the same
 1. **Fast** (`Stage: "fast"`): Vision fast mode (`rewards --fast`), no tiles,
    one read at the EE.cfg UI scale, else at the scale the last deep pass
    estimated, else over the wide range. The re-capture loop runs here. The
-   record is published at once when it has parts.
+   record is published at once when it has parts. When the fast read of a
+   capture finds nothing (small UI scales), the loop reads that capture again
+   accurately at once; if that finds parts, it is the deep pass, and the scan
+   publishes only its record (`Stage: "deep"`).
 2. **Deep** (`Stage: "deep"`): always, also when the fast pass found parts or
-   found nothing. The runner gives the same capture back to the helper
+   found nothing (then it is the loop's last accurate read, not a second one).
+   After a fast read with parts, the runner gives the same capture back to the helper
    (`--file`): accurate mode, tiles, and the unknown-scale second pass. The
    deep record replaces the fast one. When the deep pass reads fewer parts
    than the fast pass, or fails, the deep record keeps the fast parts (a
