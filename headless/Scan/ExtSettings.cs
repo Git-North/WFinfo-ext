@@ -10,8 +10,9 @@ namespace WFInfo.Scan
     /// WFInfo-ext's own settings: &lt;app dir&gt;/wfinfo-ext-settings.json,
     /// {"version":1,"notifications":false,"overlayPin":false}. Only the
     /// dashboard writes it (temporary file, then rename); the runner only reads
-    /// it, at each scan start and at each watch trigger, so a change applies
-    /// without a restart.
+    /// it, at the watch start and at each watch trigger, so a change applies
+    /// without a restart. Manual scans do not read it, so they do not warn
+    /// about a broken file. [Claude Sonnet 5.5, 2026-11-29]
     /// </summary>
     /// <remarks>
     /// Rules (the dashboard's src/lib/settings.ts uses the same ones):

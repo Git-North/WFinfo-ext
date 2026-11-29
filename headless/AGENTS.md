@@ -239,11 +239,12 @@ code type-checks without WPF/WinForms/Win32.
 - `ExtSettings` (`<app dir>/wfinfo-ext-settings.json`,
   `{"version":1,"notifications":false,"overlayPin":false}`): the runner only
   reads it, never writes it (the dashboard owns the write). Call
-  `ExtSettings.Load()` at each scan start and each watch trigger, never once
-  per process. `Load` never throws: a missing file gives the defaults (all
+  `ExtSettings.Load()` at the watch start and each watch trigger, never once
+  per process; manual scans do not read it. `Load` never throws: a missing file gives the defaults (all
   off); an unreadable or invalid file (not a JSON object, version not 1, a
   switch not true/false) gives the defaults and `WarningCode` "SET-001";
-  record that code as a warning. Unknown keys are ignored. `Load(path)` is
+  record that code as a warning (the watch prints it once at its start and
+  adds an SET-001 notice to every record of each triggered scan). Unknown keys are ignored. `Load(path)` is
   for tests on a temp dir. The rules match `dashboard/src/lib/settings.ts`;
   change both together.
 - The scan writes only `<app dir>/scans/` (records + `last.png`) and

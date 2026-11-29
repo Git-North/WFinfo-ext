@@ -221,6 +221,40 @@ namespace WFInfo.Headless.Tests
             Assert.Equal(0, await WatchOnce("--no-notify"));
         }
 
+        // Fails if a broken settings file goes unmentioned again: the pin and the
+        // notifications are then off and nothing says why. [Claude Sonnet 5.5, 2026-11-29]
+        [MacSandboxFact]
+        public async Task A_broken_settings_file_is_named_by_the_watch_and_on_every_record()
+        {
+            using FakeCaptureHelper fake = RewardCapture();
+            _env.Set(MacHelper.Variable, fake.Path);
+
+            async Task<(string Console, string[] Records)> WatchOnce()
+            {
+                if (Directory.Exists(ScanPaths.ScansDir)) Directory.Delete(ScanPaths.ScansDir, recursive: true);
+                string log = _dir.Write("wf/EE.log", "");
+                using var console = new ConsoleCapture();
+                Task<int> run = Task.Run(() => HeadlessProgram.Main(new[]
+                    { "--scan", "--watch", "--once", "--no-notify", "--log", log, "--ui-scale", "0.9" }));
+                console.Out.WaitFor("trigger:");
+                File.AppendAllText(log, RewardLine);
+                Assert.True(await run.WaitAsync(Limit) == 0, console.ToString());
+                return (console.ToString(), Directory.GetFiles(ScanPaths.ScansDir, "*.json")
+                    .Select(File.ReadAllText).ToArray());
+            }
+
+            (string good, string[] goodRecords) = await WatchOnce();
+            Assert.DoesNotContain("SET-001", good + string.Concat(goodRecords));
+
+            File.WriteAllText(Path.Combine(Sandbox.AppDir, ExtSettings.FileName), "{");
+            (string broken, string[] records) = await WatchOnce();
+            Assert.Contains("SET-001 Scroll", broken);
+            // latest.json and both history records (fast and deep).
+            Assert.Equal(3, records.Length);
+            Assert.All(records, record => Assert.Contains("SET-001 Scroll: the settings file is unreadable",
+                (string)JObject.Parse(record)["Notice"]));
+        }
+
         [MacSandboxFact]
         public async Task A_capture_that_fails_after_saving_leaves_no_file()
         {

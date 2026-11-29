@@ -94,7 +94,15 @@ namespace WFInfo.Scan
         public Task<int> RunWatchAsync()
         {
             ExtSettings settings = ExtSettings.Load();
-            return RunScanAsync(TriggerWatch, twoPass: true, notify: _options.Notify && settings.Notifications);
+            // A broken file turns the pin and notifications off, so every record
+            // of this scan says so. [Claude Sonnet 5.5, 2026-11-29]
+            string warning = null;
+            if (settings.WarningCode != null)
+            {
+                ErrorInfo info = ErrorCatalog.Get(settings.WarningCode);
+                warning = $"{info.Code} {info.Name}: the settings file is unreadable, so notifications and the overlay pin are off";
+            }
+            return RunScanAsync(TriggerWatch, twoPass: true, notify: _options.Notify && settings.Notifications, warning);
         }
 
         /// <summary>Record field Trigger of an EE.log-triggered scan.</summary>
@@ -108,7 +116,7 @@ namespace WFInfo.Scan
         public const string StageDeep = "deep";
         public const string StageSingle = "single";
 
-        private async Task<int> RunScanAsync(string trigger, bool twoPass, bool notify)
+        private async Task<int> RunScanAsync(string trigger, bool twoPass, bool notify, string warning = null)
         {
             DateTime startedUtc = DateTime.UtcNow;
             var watch = Stopwatch.StartNew();
@@ -139,6 +147,20 @@ namespace WFInfo.Scan
             }
 
             _publisher.DeleteStalePending();
+            // Why through the publisher, not record.Notice: later paths overwrite
+            // that field, the publisher adds its notices to every record of the
+            // scan. [Claude Sonnet 5.5, 2026-11-29]
+            if (warning != null)
+            {
+                try
+                {
+                    _publisher.AddNotice(scanId, warning);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    Main.AddLog("Could not add the settings notice: " + ex.Message);
+                }
+            }
 
             try
             {

@@ -366,6 +366,15 @@ namespace WFInfo
                 return ExitFatal;
             }
 
+            // Said once at the start, not at every trigger; each record carries the
+            // warning too (ScanRunner.RunWatchAsync). [Claude Sonnet 5.5, 2026-11-29]
+            ExtSettings atStart = ExtSettings.Load();
+            if (atStart.WarningCode != null)
+            {
+                ErrorConsole.Print(atStart.WarningCode, atStart.WarningDetail);
+                WFInfoMain.AddLog($"{atStart.WarningCode}: {atStart.WarningDetail}");
+            }
+
             // Ctrl-C, SIGTERM and SIGHUP (a closed terminal) stop the watch between scans, so a kill
             // never lands in the middle of writing a scan record. The handlers
             // are detached before the source is disposed: a ProcessExit-time
