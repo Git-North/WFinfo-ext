@@ -178,6 +178,7 @@ namespace WFInfoExt.Tests.Settings
         [InlineData("{\"version\":1,\"notifications\":\"true\"}")]
         [InlineData("{\"version\":1,\"notifications\":true,\"overlayPin\":1}")]
         [InlineData("{\"version\":1,\"notifications\":null}")]
+        [InlineData("{\"lanAccess\":1}")]
         public void InvalidFileGivesDefaultsAndSet001(string text)
         {
             using var dir = new TempAppDir();

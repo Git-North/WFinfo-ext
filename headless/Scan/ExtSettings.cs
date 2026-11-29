@@ -130,7 +130,10 @@ namespace WFInfo.Scan
             }
 
             if (!TryReadSwitch(settings, "notifications", out bool notifications) ||
-                !TryReadSwitch(settings, "overlayPin", out bool overlayPin))
+                !TryReadSwitch(settings, "overlayPin", out bool overlayPin) ||
+                // The dashboard's switch; checked here only so that both readers
+                // call the same files broken. [Claude Sonnet 5.5, 2026-11-30]
+                !TryReadSwitch(settings, "lanAccess", out _))
             {
                 return Unreadable("a switch is not true or false");
             }

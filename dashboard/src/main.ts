@@ -80,6 +80,7 @@ import {
   type OverlayState,
 } from "./lib/overlay.ts";
 import { failureCode, Scanner } from "./lib/scanner.ts";
+import { listenAddresses, ownHostNames, serveOn } from "./lib/listen.ts";
 import { generated } from "./lib/errors.ts";
 import { defaultScanCommand, macHelperPath } from "./lib/platform.ts";
 import { apiSettings, readSettings, settingsRoute } from "./lib/settings.ts";
@@ -146,6 +147,8 @@ function isFile(path: string): boolean {
 }
 
 const scanner = new Scanner({ command: scanCommand });
+/** With LAN access on, this machine's other names pass the Host check. */
+let ownNames: string[] = [];
 const SCAN_REMOTE = ["1", "true", "yes"].includes(
   (Deno.env.get("WFINFO_SCAN_REMOTE") ?? "").trim().toLowerCase(),
 );
@@ -712,7 +715,7 @@ async function clientTargets(
   force = false,
 ): Promise<ScanTargets> {
   const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE) ??
-    foreignHost(req, SCAN_REMOTE);
+    foreignHost(req, SCAN_REMOTE, ownNames);
   return remote === null
     ? await captureTargets(force)
     : withheldTargets(remote);
@@ -752,7 +755,7 @@ async function scanRun(
     }
   }
 
-  const host = foreignHost(req, SCAN_REMOTE);
+  const host = foreignHost(req, SCAN_REMOTE, ownNames);
   if (host !== null) {
     return json({ error: foreignHostText(host) }, 403);
   }
@@ -917,6 +920,7 @@ async function handler(
         appDir: APP_DIR,
         remoteAddr: info?.remoteAddr,
         allowRemote: SCAN_REMOTE,
+        ownNames,
         errorPage: errorPageHtml,
       });
     }
@@ -1048,7 +1052,14 @@ if (import.meta.main) {
     // A bind failure (the port belongs to another process) is thrown here, so
     // this is where the operator gets told which port is taken. Deno prints
     // its own "Listening on …" line after a successful bind.
-    Deno.serve({ port: PORT }, handler);
+    const { lanAccess } = (await readSettings(APP_DIR)).settings;
+    if (lanAccess) {
+      ownNames = ownHostNames();
+      console.log(
+        "  LAN access is ON: other devices on the local network can open these pages (switch it off on the Scan page, then restart)",
+      );
+    }
+    serveOn(PORT, listenAddresses(lanAccess), handler);
   } catch (err) {
     if (err instanceof Deno.errors.AddrInUse) {
       console.error(`error: port ${PORT} is already in use`);

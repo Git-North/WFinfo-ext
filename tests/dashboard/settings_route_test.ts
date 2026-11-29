@@ -52,6 +52,7 @@ Deno.test("loopback JSON request changes one switch and gets JSON", async () => 
     assertEquals(data.ok, true);
     assertEquals(data.settings, {
       version: 1,
+      lanAccess: false,
       notifications: true,
       overlayPin: false,
     });
@@ -64,6 +65,7 @@ Deno.test("loopback JSON request changes one switch and gets JSON", async () => 
     });
     assertEquals((await readSettings(appDir)).settings, {
       version: 1,
+      lanAccess: false,
       notifications: true,
       overlayPin: true,
     });
@@ -71,6 +73,7 @@ Deno.test("loopback JSON request changes one switch and gets JSON", async () => 
     const api = await (await apiSettings(appDir)).json();
     assertEquals(api, {
       version: 1,
+      lanAccess: false,
       notifications: true,
       overlayPin: true,
       warning: null,
@@ -104,6 +107,7 @@ Deno.test("a form post sets every switch and redirects to /scan", async () => {
     await settingsRoute(form("notifications=on"), opts);
     assertEquals((await readSettings(appDir)).settings, {
       version: 1,
+      lanAccess: false,
       notifications: true,
       overlayPin: false,
     });
@@ -240,6 +244,7 @@ Deno.test("GET /api/settings reports SET-001 for an invalid file", async () => {
     const data = await (await apiSettings(appDir)).json();
     assertEquals(data, {
       version: 1,
+      lanAccess: false,
       notifications: false,
       overlayPin: false,
       warning: "SET-001",

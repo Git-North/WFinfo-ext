@@ -24,6 +24,7 @@ Deno.test("a missing file means the defaults, with no warning", async () => {
     const read = await readSettings(appDir);
     assertEquals(read.settings, {
       version: 1,
+      lanAccess: false,
       notifications: false,
       overlayPin: false,
     });
@@ -42,9 +43,19 @@ Deno.test("write then read gives the same switches", async () => {
         [false, false],
       ]
     ) {
-      await writeSettings(appDir, { version: 1, notifications, overlayPin });
+      await writeSettings(appDir, {
+        version: 1,
+        lanAccess: false,
+        notifications,
+        overlayPin,
+      });
       const read = await readSettings(appDir);
-      assertEquals(read.settings, { version: 1, notifications, overlayPin });
+      assertEquals(read.settings, {
+        version: 1,
+        lanAccess: false,
+        notifications,
+        overlayPin,
+      });
       assertEquals(read.warning, null);
     }
   });
@@ -54,17 +65,18 @@ Deno.test("the file is one line of JSON in the contract format", async () => {
   await withTempAppDir(async (appDir) => {
     await writeSettings(appDir, {
       version: 1,
+      lanAccess: false,
       notifications: true,
       overlayPin: false,
     });
     assertEquals(
       await Deno.readTextFile(settingsPath(appDir)),
-      '{"version":1,"notifications":true,"overlayPin":false}\n',
+      '{"version":1,"notifications":true,"overlayPin":false,"lanAccess":false}\n',
     );
     assertEquals(settingsPath(appDir), `${appDir}/${SETTINGS_FILE}`);
     assertEquals(
       serializeSettings({ ...DEFAULT_SETTINGS }),
-      '{"version":1,"notifications":false,"overlayPin":false}\n',
+      '{"version":1,"notifications":false,"overlayPin":false,"lanAccess":false}\n',
     );
   });
 });
@@ -112,6 +124,7 @@ Deno.test("unknown keys are ignored and missing switches are off", () => {
   );
   assertEquals(read.settings, {
     version: 1,
+    lanAccess: false,
     notifications: true,
     overlayPin: false,
   });
@@ -125,6 +138,7 @@ Deno.test("the atomic write leaves no temporary file", async () => {
   await withTempAppDir(async (appDir) => {
     await writeSettings(appDir, {
       version: 1,
+      lanAccess: false,
       notifications: true,
       overlayPin: true,
     });
@@ -141,6 +155,7 @@ Deno.test("a failed write throws and leaves no temporary file", async () => {
     try {
       await writeSettings(appDir, {
         version: 1,
+        lanAccess: false,
         notifications: true,
         overlayPin: false,
       });
@@ -162,6 +177,7 @@ Deno.test("concurrent changes are applied one after the other", async () => {
     const read = await readSettings(appDir);
     assertEquals(read.settings, {
       version: 1,
+      lanAccess: false,
       notifications: true,
       overlayPin: true,
     });
@@ -175,6 +191,7 @@ Deno.test("a change repairs an invalid file", async () => {
     const settings = await updateSettings(appDir, { overlayPin: true });
     assertEquals(settings, {
       version: 1,
+      lanAccess: false,
       notifications: false,
       overlayPin: true,
     });

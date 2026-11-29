@@ -242,7 +242,7 @@ code type-checks without WPF/WinForms/Win32.
   or older than 10 minutes) are deleted at the next scan start, and so are
   captures (`capture-<pid>-<n>.png`, exactly that name) under the same rule.
 - `ExtSettings` (`<app dir>/wfinfo-ext-settings.json`,
-  `{"version":1,"notifications":false,"overlayPin":false}`): the runner only
+  `{"version":1,"notifications":false,"overlayPin":false,"lanAccess":false}`; the runner ignores `lanAccess` but checks its type): the runner only
   reads it, never writes it (the dashboard owns the write). Call
   `ExtSettings.Load()` at the watch start and each watch trigger, never once
   per process; manual scans do not read it. `Load` never throws: a missing file gives the defaults (all

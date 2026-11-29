@@ -105,14 +105,18 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
   `<app dir>/wfinfo-ext-settings.json`, only through `POST /settings` in
   `src/lib/settings.ts`. Why: the switches ("Notify on automatic scans", "Pin
   the overlay after a scan", both off by default) must reach the runner, which
-  reads the file at each scan start and watch trigger, and the page is where
+  reads the file at the watch start and each trigger, and the page is where
   the user changes them. Format: `{"version":1,"notifications":false,
-  "overlayPin":false}`. Write a temporary file in the same folder, then
+  "overlayPin":false,"lanAccess":false}`. Write a temporary file in the same folder, then
   rename; never write in place. A failed write is SET-002 (Seal). Read rules
   match `headless/Scan/ExtSettings.cs`: a missing file means all off; an
   invalid one means all off plus SET-001 (Scroll); unknown keys are ignored.
+- Listening (`src/lib/listen.ts`): `127.0.0.1` and `::1` only. With
+  `lanAccess` true at startup: `0.0.0.0` and `::1`, a console line says so,
+  and this machine's addresses and host name pass the Host check. `lanAccess`
+  can be changed only from this computer, also with `WFINFO_SCAN_REMOTE=1`.
 - `POST /settings` follows the `POST /scan/run` guard: same origin only, and
-  loopback only unless `WFINFO_SCAN_REMOTE=1`. A form post sets both switches
+  loopback only unless `WFINFO_SCAN_REMOTE=1`. A form post sets every switch
   (an unchecked box is off) and gets `303` to `/scan`; a JSON body
   (`{"notifications": true}`) sets the named switches; `Accept:
   application/json` gets JSON. `GET /api/settings` returns the switches plus

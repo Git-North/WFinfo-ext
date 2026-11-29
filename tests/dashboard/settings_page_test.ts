@@ -15,7 +15,12 @@ import { guardNotRealAppDir, loopback } from "./settings_testutil.ts";
 
 Deno.test("settingsFormHtml shows both switches and escapes the warning", () => {
   const off = settingsFormHtml({
-    settings: { version: 1, notifications: false, overlayPin: false },
+    settings: {
+      version: 1,
+      lanAccess: false,
+      notifications: false,
+      overlayPin: false,
+    },
     warning: null,
     detail: null,
   });
@@ -28,7 +33,12 @@ Deno.test("settingsFormHtml shows both switches and escapes the warning", () => 
   assertEquals(off.includes("govuk-warning-text"), false);
 
   const on = settingsFormHtml({
-    settings: { version: 1, notifications: true, overlayPin: true },
+    settings: {
+      version: 1,
+      lanAccess: false,
+      notifications: true,
+      overlayPin: true,
+    },
     warning: "SET-001",
     detail: "<b>odd</b>",
   });
@@ -64,6 +74,7 @@ Deno.test("main.ts serves the switches, POST /settings and GET /api/settings", a
     )).json();
     assertEquals(before, {
       version: 1,
+      lanAccess: false,
       notifications: false,
       overlayPin: false,
       warning: null,
@@ -85,7 +96,7 @@ Deno.test("main.ts serves the switches, POST /settings and GET /api/settings", a
     assertEquals(changed.status, 200);
     assertEquals(
       await Deno.readTextFile(`${appDir}/wfinfo-ext-settings.json`),
-      '{"version":1,"notifications":true,"overlayPin":true}\n',
+      '{"version":1,"notifications":true,"overlayPin":true,"lanAccess":false}\n',
     );
 
     const page = await (await handler(

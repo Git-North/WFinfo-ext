@@ -99,7 +99,7 @@ Below the button, **Scan settings** has two switches. Both are off by default:
 
 A change is saved at once (`POST /settings`; without JavaScript, press **Save
 settings**). The file is `wfinfo-ext-settings.json` in the app dir,
-`{"version":1,"notifications":false,"overlayPin":false}`. The scanner reads it
+`{"version":1,"notifications":false,"overlayPin":false,"lanAccess":false}`. The scanner reads it
 at each scan, so no restart is needed. `GET /api/settings` returns it.
 
 **Refresh lists** re-reads both lists, so a window that just opened (Warframe,
@@ -128,6 +128,11 @@ The dashboard has no login. A scan is accepted only from the page itself (no
 cross-site post) and, by default, only from the host that serves the page.
 The display and window lists show window titles, so by default only that host
 gets them too; another host sees empty lists and a note. Do not expose the dashboard to an untrusted network with `WFINFO_SCAN_REMOTE=1`.
+
+By default the dashboard listens on this computer only (`127.0.0.1` and `::1`).
+The **Open to the local network** switch on the Scan page makes it listen on
+the local network too, from its next start. It does not open it to the
+internet, and it can be changed only on this computer.
 
 ## In-game overlay
 

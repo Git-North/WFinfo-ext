@@ -25,7 +25,11 @@ export const SETTINGS_UNREADABLE = "SET-001";
 export const SETTINGS_NOT_SAVED = "SET-002";
 
 /** The switches, in the order the page shows them. */
-export const SWITCH_KEYS = ["notifications", "overlayPin"] as const;
+export const SWITCH_KEYS = [
+  "notifications",
+  "overlayPin",
+  "lanAccess",
+] as const;
 export type SwitchKey = typeof SWITCH_KEYS[number];
 
 export interface ExtSettings {
@@ -34,12 +38,18 @@ export interface ExtSettings {
   notifications: boolean;
   /** Pin the overlay after a scan with names. */
   overlayPin: boolean;
+  /**
+   * The dashboard also listens on the local network, from its next start.
+   * Off: this computer only. [Claude Sonnet 5.5, 2026-11-30]
+   */
+  lanAccess: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<ExtSettings> = Object.freeze({
   version: 1,
   notifications: false,
   overlayPin: false,
+  lanAccess: false,
 });
 
 /** What a read found: the settings to use, and a warning code when the file was not usable. */
@@ -120,6 +130,7 @@ export function serializeSettings(settings: ExtSettings): string {
       version: SETTINGS_VERSION,
       notifications: settings.notifications,
       overlayPin: settings.overlayPin,
+      lanAccess: settings.lanAccess,
     })
   }\n`;
 }
@@ -178,6 +189,8 @@ export interface SettingsRouteOptions {
   remoteAddr?: Deno.Addr;
   /** WFINFO_SCAN_REMOTE: accept other hosts. */
   allowRemote: boolean;
+  /** This machine's other names, for the Host check (LAN access on). */
+  ownNames?: readonly string[];
   /** The HTML failure page for a form post (view.ts `errorPageHtml`). */
   errorPage: (message: string) => string;
 }
@@ -309,7 +322,7 @@ export async function settingsRoute(
   if (!sameOrigin(req)) {
     return fail("This request did not come from the dashboard page.", 403);
   }
-  const host = foreignHost(req, opts.allowRemote);
+  const host = foreignHost(req, opts.allowRemote, opts.ownNames);
   if (host !== null) return fail(foreignHostText(host), 403);
   const remote = remoteClient(opts.remoteAddr, opts.allowRemote);
   if (remote !== null) {
@@ -321,6 +334,22 @@ export async function settingsRoute(
 
   const parsed = await readPatch(req);
   if (!parsed.ok) return fail(parsed.error, 400);
+
+  // Opening the dashboard to the network is decided at this computer only, also
+  // when WFINFO_SCAN_REMOTE lets other hosts change the other switches.
+  // [Claude Sonnet 5.5, 2026-11-30]
+  const lan = parsed.patch.lanAccess;
+  if (
+    lan !== undefined &&
+    (remoteClient(opts.remoteAddr, false) !== null ||
+      foreignHost(req, false, opts.ownNames) !== null) &&
+    lan !== (await readSettings(opts.appDir)).settings.lanAccess
+  ) {
+    return fail(
+      "Local network access can be changed only on the computer that hosts the dashboard.",
+      403,
+    );
+  }
 
   let settings: ExtSettings;
   try {

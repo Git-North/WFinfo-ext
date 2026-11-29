@@ -659,7 +659,7 @@ refreshes automatically while visible.</p>`;
  */
 export function settingsFormHtml(read: SettingsRead): string {
   const box = (
-    key: "notifications" | "overlayPin",
+    key: "notifications" | "overlayPin" | "lanAccess",
     label: string,
     hint: string,
   ): string => {
@@ -689,6 +689,10 @@ export function settingsFormHtml(read: SettingsRead): string {
     </strong>
   </div>`;
 
+  const lanOn = read.settings.lanAccess
+    ? `<p class="govuk-body wf-lan-on"><strong>Local network access is on</strong> (from the dashboard's next start if you just changed it): other devices on your network can open these pages.</p>`
+    : "";
+
   return `<form id="wf-settings-form" class="wf-settings-form govuk-!-margin-top-6" method="post" action="/settings">
   <div class="govuk-form-group">
     <fieldset class="govuk-fieldset" aria-describedby="wf-settings-hint">
@@ -696,10 +700,11 @@ export function settingsFormHtml(read: SettingsRead): string {
         <h2 class="govuk-fieldset__heading">Scan settings</h2>
       </legend>
       <div id="wf-settings-hint" class="govuk-hint">Saved on this machine in
-      <code class="wf-code">${escapeHtml(SETTINGS_FILE)}</code>. Both are off
+      <code class="wf-code">${escapeHtml(SETTINGS_FILE)}</code>. All are off
       by default. The scanner reads them at each scan, so a change applies to
       the next scan.</div>
   ${warning}
+  ${lanOn}
       <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
 ${
     box(
@@ -713,6 +718,13 @@ ${
       "overlayPin",
       "Pin the overlay after a scan",
       "Keep the overlay on screen after a scan that found part names.",
+    )
+  }
+${
+    box(
+      "lanAccess",
+      "Open to the local network",
+      "Off: only this computer can open the dashboard. On: other devices on your local network can open the pages, not the internet. It takes effect after a restart of the dashboard, and it can be changed only on this computer.",
     )
   }
       </div>
