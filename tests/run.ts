@@ -20,7 +20,13 @@
  * It needs cargo-llvm-cov and the llvm-tools component for Rust.
  */
 
-import { byName, lineTotals, parseLcov, toSonarGeneric } from "./lib/lcov.ts";
+import {
+  byName,
+  lineTotals,
+  parseLcov,
+  toSonarGeneric,
+  trimTrailingSlashes,
+} from "./lib/lcov.ts";
 import { killRunning, runLimited } from "./lib/process.ts";
 
 const SUITES = ["scripts", "dashboard", "rust", "swift", "dotnet"] as const;
@@ -51,7 +57,7 @@ const darwin = Deno.build.os === "darwin";
 function fromUrl(url: URL): string {
   let path = decodeURIComponent(url.pathname);
   if (Deno.build.os === "windows") path = path.replace(/^\//, "");
-  return path.replace(/\/+$/, "");
+  return trimTrailingSlashes(path);
 }
 
 function at(...parts: string[]): string {
