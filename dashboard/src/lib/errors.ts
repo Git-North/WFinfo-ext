@@ -82,6 +82,19 @@ export function lookup(code: string | null | undefined): ErrorEntry | null {
 }
 
 /**
+ * lookup() plus the name the record carries: it is used only for a GEN- code,
+ * whose name cannot be computed from the code (it needs more hash bits). A
+ * catalog name always wins. [Claude Sonnet 5.5, 2026-11-30]
+ */
+export function lookupNamed(
+  code: string | null | undefined,
+  name: string | null | undefined,
+): ErrorEntry | null {
+  const entry = lookup(code);
+  return entry?.generated && name ? { ...entry, name } : entry;
+}
+
+/**
  * The GOV.UK error block for a scan or a dashboard failure: code, name,
  * title, description and action from the catalog, the detail text, and the
  * crash-report path when there is one. Every value is escaped.
@@ -90,10 +103,11 @@ export function errorBlockHtml(
   error: string | ErrorEntry | null | undefined,
   detail: string | null | undefined,
   crashReport: string | null = null,
+  name: string | null = null,
 ): string {
   const entry = typeof error === "object" && error !== null
     ? error
-    : lookup(error);
+    : lookupNamed(error, name);
   const code = typeof error === "string" ? error : entry?.code;
   const rows: string[] = [];
   if (entry) {
@@ -104,7 +118,7 @@ export function errorBlockHtml(
       `<p class="govuk-body">${escapeHtml(entry.description)}</p>`,
     );
   } else {
-    const label = code ? `Error ${code}` : "Error";
+    const label = code ? `Error ${code}${name ? ` ${name}` : ""}` : "Error";
     rows.push(
       `<h2 class="govuk-heading-s wf-err">${escapeHtml(label)}</h2>`,
     );

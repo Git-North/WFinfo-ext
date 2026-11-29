@@ -460,8 +460,8 @@ function scanState(): ScanPageState {
   };
 }
 
-/** Map the parsed record onto the view model the /scan page renders. */
-function toScanView(scan: ScanResult, screenshot: boolean): ScanView {
+/** Map the parsed record onto the view model the /scan page renders (exported for tests). */
+export function toScanView(scan: ScanResult, screenshot: boolean): ScanView {
   const best = resolveBest(scan);
   const bestAt = best === null ? -1 : scan.choices.indexOf(best);
   const choices: ScanChoiceView[] = scan.choices.map((c, i) => ({
@@ -486,6 +486,7 @@ function toScanView(scan: ScanResult, screenshot: boolean): ScanView {
     priceCache: scan.priceCache,
     error: scan.error,
     errorCode: scan.errorCode,
+    errorName: scan.errorName,
     crashReport: scan.crashReport,
     stage: scan.stage,
     notice: scan.notice,

@@ -405,6 +405,8 @@ export interface ScanView {
   error: string | null;
   /** Catalog code of `error` (errors/catalog.json); null or absent when none. */
   errorCode?: string | null;
+  /** The record's ErrorName; shown for a GEN- or unknown code. */
+  errorName?: string | null;
   /** Crash report of the scan (~/-relative path); null or absent when none. */
   crashReport?: string | null;
   /** "fast" while a watch scan's fast record is newest; "deep", "single". */
@@ -481,6 +483,7 @@ export function scanBodyHtml(state: ScanPageState): string {
       scan.errorCode,
       scan.error,
       scan.crashReport ?? null,
+      scan.errorName ?? null,
     );
 
   const noChoices = scan.choices.length > 0
