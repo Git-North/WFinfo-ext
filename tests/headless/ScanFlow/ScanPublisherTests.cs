@@ -111,6 +111,90 @@ namespace WFInfo.Tests.ScanPasses
             Assert.Equal(3, History().Length);
         }
 
+        private const string PinFailed = "Overlay pin failed: PLG-001 Doormat";
+
+        private static ScanResult Scan(string scanId, params string[] parts)
+        {
+            ScanResult record = ScanNewsTests.Record(parts);
+            record.ScanId = scanId;
+            return record;
+        }
+
+        [Fact]
+        public void ANoticeAddedBeforeTheDeepRecordStaysOnItAndInItsHistory()
+        {
+            Publish(Scan("s1", "Forma Blueprint"), "a", out _);
+            _publisher.AddNotice("s1", PinFailed);
+            ScanResult published = Publish(Scan("s1", "Forma Blueprint"), "b", out _);
+
+            Assert.Equal(PinFailed, Latest().Notice);
+            Assert.Equal(PinFailed, published.Notice);
+            Assert.Equal(PinFailed, History()[1].Notice);
+        }
+
+        [Fact]
+        public void ANoticeForARecordNotYetPublishedIsKeptForIt()
+        {
+            Publish(Scan("s0", "Forma Blueprint"), "a", out _);
+            _publisher.AddNotice("s1", PinFailed);
+            Assert.Null(Latest().Notice);
+
+            Publish(Scan("s1", "Forma Blueprint"), "b", out _);
+
+            Assert.Equal(PinFailed, Latest().Notice);
+        }
+
+        [Fact]
+        public void ANoticeAddedAfterTheDeepRecordGoesOnItOnce()
+        {
+            ScanResult deep = Scan("s1", "Forma Blueprint");
+            deep.Notice = "Deep note";
+            Publish(deep, "a", out _);
+
+            _publisher.AddNotice("s1", PinFailed);
+            _publisher.AddNotice("s1", PinFailed);
+
+            Assert.Equal("Deep note; " + PinFailed, Latest().Notice);
+        }
+
+        [Fact]
+        public void ADeepRecordWithItsOwnNoticeKeepsBoth()
+        {
+            Publish(Scan("s1", "Forma Blueprint"), "a", out _);
+            _publisher.AddNotice("s1", PinFailed);
+            ScanResult deep = Scan("s1", "Forma Blueprint");
+            deep.Notice = "Deep pass failed (OCR-001 X); this is the fast result";
+
+            Publish(deep, "b", out _);
+
+            Assert.Equal("Deep pass failed (OCR-001 X); this is the fast result; " + PinFailed, Latest().Notice);
+        }
+
+        [Fact]
+        public void AFailedDeepRecordThatKeepsTheFastOneKeepsTheNotice()
+        {
+            Publish(Scan("s1", "Forma Blueprint"), "a", out _);
+            _publisher.AddNotice("s1", PinFailed);
+
+            Publish(Scan("s1"), "b", out bool kept);
+
+            Assert.True(kept);
+            Assert.Equal("Last scan found nothing at 14:32; " + PinFailed, Latest().Notice);
+            Assert.Equal(PinFailed, History()[1].Notice);
+        }
+
+        [Fact]
+        public void AnotherScansRecordDoesNotGetTheNotice()
+        {
+            Publish(Scan("s1", "Forma Blueprint"), "a", out _);
+            _publisher.AddNotice("s1", PinFailed);
+
+            Publish(Scan("s2", "Volt Prime Blueprint"), "b", out _);
+
+            Assert.Null(Latest().Notice);
+            Assert.Null(History()[1].Notice);
+        }
+
         [Fact]
         public void DecideIsPureAndCopiesThePreviousRecord()
         {

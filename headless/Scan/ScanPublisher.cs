@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -42,6 +43,14 @@ namespace WFInfo.Scan
 
         /// <summary>One writer at a time for latest.json (a scan and a late notice).</summary>
         private readonly object _writes = new object();
+
+        /// <summary>
+        /// The late notices of the newest scan that got one. A later record of
+        /// that scan (the deep pass) replaces latest.json, so each publish adds
+        /// them again. Both fields are used under <see cref="_writes"/>.
+        /// </summary>
+        private readonly List<string> _notices = new List<string>();
+        private string _noticeScanId;
 
         public ScanPublisher(string scansDir)
             : this(scansDir, Environment.ProcessId)
@@ -134,8 +143,11 @@ namespace WFInfo.Scan
         }
 
         /// <summary>
-        /// Adds a notice to latest.json if it still holds this scan's record
-        /// (record file only, atomic); used for a late overlay pin failure.
+        /// Adds a notice to this scan: to latest.json if it holds the scan's
+        /// record now (record file only, atomic), and to every record of the
+        /// scan published after this call, with its history file. A history
+        /// file already written stays as it is. Used for a late overlay pin
+        /// failure.
         /// </summary>
         public void AddNotice(string scanId, string notice)
         {
@@ -144,9 +156,16 @@ namespace WFInfo.Scan
             // older record back over a newer one.
             lock (_writes)
             {
+                if (scanId != _noticeScanId)
+                {
+                    _noticeScanId = scanId;
+                    _notices.Clear();
+                }
+                _notices.Add(notice);
+
                 ScanResult latest = ReadLatest();
                 if (latest == null || latest.ScanId != scanId) return;
-                latest.Notice = notice;
+                MergeNotices(latest);
                 File.WriteAllText(PendingRecord, JsonConvert.SerializeObject(latest, Formatting.Indented));
                 File.Move(PendingRecord, LatestPath, overwrite: true);
             }
@@ -171,6 +190,10 @@ namespace WFInfo.Scan
         {
             MarkNothingFound(attempt);
             ScanResult published = Decide(attempt, ReadLatest(), localTime, out keptPrevious);
+            // After Decide, which sets the notice of a kept record. The attempt
+            // is the history record (and, unless kept, the published one).
+            MergeNotices(published);
+            MergeNotices(attempt);
 
             if (keptPrevious) TryDelete(PendingScreenshot);
 
@@ -181,6 +204,17 @@ namespace WFInfo.Scan
 
             WriteHistory(attempt);
             return published;
+        }
+
+        /// <summary>Adds the stored notices of the record's scan to its notice, each text once.</summary>
+        private void MergeNotices(ScanResult record)
+        {
+            if (record.ScanId == null || record.ScanId != _noticeScanId) return;
+            foreach (string notice in _notices)
+            {
+                if (string.IsNullOrEmpty(record.Notice)) record.Notice = notice;
+                else if (!record.Notice.Contains(notice, StringComparison.Ordinal)) record.Notice += "; " + notice;
+            }
         }
 
         /// <summary>One scan-&lt;stamp&gt;.json per record (also an empty or failed one), newest 60 kept.</summary>
