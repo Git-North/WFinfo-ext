@@ -1,7 +1,8 @@
 /**
  * /overlay must not show old prices as current. After a scan that finds nothing
  * or fails, the runner keeps the last good record, marks that copy "Stale" and
- * adds a notice; the overlay shows both above the table.
+ * adds a notice; the overlay shows both above the table. If this fails, old
+ * prices can look current over the game. [Claude Sonnet 5.5, 2026-11-29]
  */
 
 import {

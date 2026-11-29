@@ -82,7 +82,10 @@ export interface ScanResult {
   trigger: string | null;
   /** e.g. "Last scan found nothing at 14:32" (manual scan, last good record kept). */
   notice: string | null;
-  /** True on a record kept from an earlier scan: its prices are old. */
+  /**
+   * True on a record kept from an earlier scan: its prices are old, and the
+   * overlay must say so. [Claude Sonnet 5.5, 2026-11-29]
+   */
   stale: boolean;
   /** Crash report path (~/-relative), when one was written. */
   crashReport: string | null;

@@ -111,6 +111,8 @@ namespace WFInfo.Tests.ScanPasses
             Assert.Equal(3, History().Length);
         }
 
+        // Late notices: if these fail, the reason a pin failed vanishes when the
+        // deep record replaces the fast one. [Claude Sonnet 5.5, 2026-11-29]
         private const string PinFailed = "Overlay pin failed: PLG-001 Doormat";
 
         private static ScanResult Scan(string scanId, params string[] parts)
@@ -195,6 +197,8 @@ namespace WFInfo.Tests.ScanPasses
             Assert.Null(History()[1].Notice);
         }
 
+        // The Stale mark: if wrong, old prices pass as current, or the reverse.
+        // [Claude Sonnet 5.5, 2026-11-29]
         [Fact]
         public void OnlyAKeptRecordOfAnEarlierScanIsStale()
         {

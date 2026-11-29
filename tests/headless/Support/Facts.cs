@@ -14,6 +14,8 @@ namespace WFInfo.Headless.Tests
 
         public static string Mac => OperatingSystem.IsMacOS() ? null : "needs macOS (Apple Vision)";
 
+        // Why a skip reason: without cargo there is no library to call, and the
+        // test must show as skipped, not passed. [Claude Sonnet 5.5, 2026-11-29]
         public static string OverlayClient => WFInfo.Scan.OverlayPin.Available
             ? null
             : "needs libwfinfo_overlay (build headless with cargo installed)";

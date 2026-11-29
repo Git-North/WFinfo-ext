@@ -98,6 +98,7 @@ export function overlayBodyHtml(state: OverlayState): string {
   const parts: string[] = [`<p class="wf-ov__meta">Scan ${time}</p>`];
 
   // Above the table: old prices must never pass as those of this screen.
+  // [Claude Sonnet 5.5, 2026-11-29]
   if (scan.stale) {
     parts.push(notice(
       "error",

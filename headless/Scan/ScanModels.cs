@@ -68,7 +68,8 @@ namespace WFInfo.Scan
 
         /// <summary>
         /// True only on a record kept from an earlier scan (the keep-last-good
-        /// rule): its prices are not those of the newest screen.
+        /// rule): its prices are not those of the newest screen. A field, so the
+        /// dashboard does not have to read the notice text. [Claude Sonnet 5.5, 2026-11-29]
         /// </summary>
         [JsonProperty("Stale")] public bool Stale { get; set; }
 

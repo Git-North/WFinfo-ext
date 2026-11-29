@@ -29,7 +29,7 @@ namespace WFInfo.Scan
     /// scan, and a late notice from the overlay thread). Between two processes
     /// there is no lock: a notice can still put its record over one that another
     /// process (a manual scan beside the watch) published between this
-    /// publisher's read and its rename.
+    /// publisher's read and its rename. [Claude Sonnet 5.5, 2026-11-29]
     /// </summary>
     internal sealed class ScanPublisher
     {
@@ -48,6 +48,7 @@ namespace WFInfo.Scan
         /// The late notices of the newest scan that got one. A later record of
         /// that scan (the deep pass) replaces latest.json, so each publish adds
         /// them again. Both fields are used under <see cref="_writes"/>.
+        /// [Claude Sonnet 5.5, 2026-11-29]
         /// </summary>
         private readonly List<string> _notices = new List<string>();
         private string _noticeScanId;
@@ -124,7 +125,7 @@ namespace WFInfo.Scan
             if (!keptPrevious) return attempt;
 
             ScanResult kept = Copy(latest);
-            // The same scan's own fast record is not from an earlier screen.
+            // The same scan's own fast record is not from an earlier screen. [Claude Sonnet 5.5, 2026-11-29]
             kept.Stale = kept.ScanId == null || kept.ScanId != attempt?.ScanId;
             kept.Notice = NoticeFor(attempt, localTime);
             return kept;
@@ -149,7 +150,7 @@ namespace WFInfo.Scan
         /// record now (record file only, atomic), and to every record of the
         /// scan published after this call, with its history file. A history
         /// file already written stays as it is. Used for a late overlay pin
-        /// failure.
+        /// failure. [Claude Sonnet 5.5, 2026-11-29]
         /// </summary>
         public void AddNotice(string scanId, string notice)
         {
@@ -194,6 +195,7 @@ namespace WFInfo.Scan
             ScanResult published = Decide(attempt, ReadLatest(), localTime, out keptPrevious);
             // After Decide, which sets the notice of a kept record. The attempt
             // is the history record (and, unless kept, the published one).
+            // [Claude Sonnet 5.5, 2026-11-29]
             MergeNotices(published);
             MergeNotices(attempt);
 
@@ -208,7 +210,11 @@ namespace WFInfo.Scan
             return published;
         }
 
-        /// <summary>Adds the stored notices of the record's scan to its notice, each text once.</summary>
+        /// <summary>
+        /// Adds the stored notices of the record's scan to its notice, each text
+        /// once. Why once: latest.json may hold a notice already when the same
+        /// scan is published again. [Claude Sonnet 5.5, 2026-11-29]
+        /// </summary>
         private void MergeNotices(ScanResult record)
         {
             if (record.ScanId == null || record.ScanId != _noticeScanId) return;
