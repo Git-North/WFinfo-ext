@@ -169,10 +169,19 @@ fn connect_error(path: &Path, cause: &io::Error, deadline: &Deadline) -> Error {
                 path.display()
             ),
         ),
-        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => Error::new(
+        // WouldBlock comes after short retries, so naming the deadline would be
+        // wrong there. [Claude Sonnet 5.5, 2026-11-30]
+        io::ErrorKind::WouldBlock => Error::new(
             Kind::Timeout,
             format!(
-                "the plugin at {} did not accept the connection within {} ms (its queue is full: Steam may be hung)",
+                "the plugin at {} did not accept the connection (its queue is full: Steam may be hung)",
+                path.display()
+            ),
+        ),
+        io::ErrorKind::TimedOut => Error::new(
+            Kind::Timeout,
+            format!(
+                "the plugin at {} did not accept the connection within {} ms",
                 path.display(),
                 deadline.timeout.as_millis()
             ),
@@ -302,4 +311,26 @@ fn receive(mut socket: &Socket, deadline: &Deadline) -> Result<String, Error> {
         ));
     }
     Ok(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A full queue gives up after the short retries: naming the whole deadline
+    // there told the user a wrong wait. Unit test, because connect_error is
+    // private. [Claude Sonnet 5.5, 2026-11-30]
+    #[test]
+    fn only_a_real_time_out_names_the_milliseconds() {
+        let deadline = Deadline {
+            end: Instant::now(),
+            timeout: Duration::from_millis(10_000),
+        };
+        let message = |kind: io::ErrorKind| {
+            connect_error(Path::new("/s"), &io::Error::from(kind), &deadline).message
+        };
+        assert!(!message(io::ErrorKind::WouldBlock).contains("ms"));
+        assert!(message(io::ErrorKind::WouldBlock).contains("queue is full"));
+        assert!(message(io::ErrorKind::TimedOut).contains("10000 ms"));
+    }
 }
