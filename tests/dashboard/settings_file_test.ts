@@ -210,3 +210,24 @@ Deno.test("the guard refuses the real app dir", () => {
   // A made-up path: the guard only compares strings, nothing is created.
   guardNotRealAppDir("/srv/sandbox/WFInfo", ["/home/u/.config/WFInfo"]);
 });
+
+// If this fails, a bad pin time turns every switch off, or saving a switch
+// loses the time the user set. [Claude Sonnet 5.5, 2026-11-30]
+Deno.test("overlayPinSeconds: 5 to 120, else 15 with SET-001, and saving keeps it", () => {
+  const read = (value: string) =>
+    parseSettings(`{"overlayPin":true,"overlayPinSeconds":${value}}`);
+  for (const value of ["5", "30", "30.0", "120"]) {
+    assertEquals(read(value).settings.overlayPinSeconds, Number(value), value);
+    assertEquals(read(value).warning, null, value);
+  }
+  for (const value of ["4", "121", "15.5", '"30"', "null", "1e99"]) {
+    assertEquals(read(value).settings.overlayPinSeconds, undefined, value);
+    assertEquals(read(value).warning, "SET-001", value);
+    assertEquals(read(value).settings.overlayPin, true, value);
+  }
+  assertEquals(parseSettings("{}").settings.overlayPinSeconds, undefined);
+  assertEquals(
+    serializeSettings(read("30").settings),
+    '{"version":1,"notifications":false,"overlayPin":true,"lanAccess":false,"overlayPinSeconds":30}\n',
+  );
+});
