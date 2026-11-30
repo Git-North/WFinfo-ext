@@ -559,10 +559,11 @@ namespace WFInfo.Scan
         private async Task<int> RunSecondCaptureAsync(Func<string, ScanResult> newRecord, Selection fast,
             VisionRewardScan.Attempt held, ScanResult shown, int exit, DateTime startedUtc, Stopwatch watch, bool notify)
         {
-            if (DateTime.UtcNow - startedUtc >= ExtraPassDeadline || ScreenEndSeen?.Invoke() == true) return exit;
             VisionRewardScan.Attempt extra = null;
             try
             {
+                // Inside the try: it reads EE.log, which can throw. [Claude Sonnet 5.5, 2026-11-30]
+                if (DateTime.UtcNow - startedUtc >= ExtraPassDeadline || ScreenEndSeen?.Invoke() == true) return exit;
                 var timer = Stopwatch.StartNew();
                 extra = _visionLayout.Run(fast.Candidate.Output, fast.Candidate.Window, null, NextCapturePath);
                 Main.AddLog($"Second capture: {extra.Parts.Count} names, distance {extra.MatchDistance} " +
