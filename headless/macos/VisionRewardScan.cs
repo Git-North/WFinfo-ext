@@ -261,8 +261,8 @@ namespace WFInfo.MacOS
             // Read only after the layout accepted the answer. Why: reading an
             // unreadable size throws, and the scan would get a generated code in
             // place of the layout's. [Claude Sonnet 5.5, 2026-11-30]
-            attempt.Width = fields["width"].Value<int>();
-            attempt.Height = fields["height"].Value<int>();
+            attempt.Width = answer["width"].Value<int>();
+            attempt.Height = answer["height"].Value<int>();
             attempt.UiScale = layout["uiScale"]?.Value<double>() ?? 0;
             attempt.UiScaleEstimated = layout["uiScaleEstimated"]?.Value<bool>() ?? false;
             foreach (JToken note in layout["notes"] as JArray ?? new JArray())
