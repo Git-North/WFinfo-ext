@@ -217,7 +217,7 @@ namespace WFInfo.Tests.ScanPasses
         [Theory]
         [InlineData("PLG-001")]
         [InlineData("PLG-002")]
-        public async Task WithSteamGoneTheUnpinIsTriedOnceAndKept(string code)
+        public async Task WithSteamGoneTheUnpinIsTriedOnceAndForgotten(string code)
         {
             _plugin.Fail("unpin", code);
             OverlayAutoPin pin = Create();
@@ -227,13 +227,69 @@ namespace WFInfo.Tests.ScanPasses
 
             Assert.Equal(1, _plugin.Count("unpin"));
             await pin.FlushAsync();
-            Assert.False(_plugin.Pinned);
+            Assert.Equal(1, _plugin.Count("unpin"));
+            Assert.False(_marker.Present);
+        }
+
+        // The unpin answer says our pin is gone with its window or with Steam.
+        // If this fails, a pin the user makes later is taken away.
+        // [Claude Sonnet 5.5, 2026-11-30]
+        [Theory]
+        [InlineData("PLG-001")]
+        [InlineData("PLG-002")]
+        [InlineData("PLG-008")]
+        public async Task AUsersPinMadeAfterOursIsGoneSurvives(string code)
+        {
+            _plugin.Fail("unpin", code);
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            pin.OnRewardScreenEnded();
+            await pin.IdleAsync();
+
+            Assert.False(_marker.Present);
+            Assert.Equal(new[] { "unpin " + code }, _failures);
+
+            _plugin.Pinned = true; // the user, in a new window or a new Steam
+            pin.OnRewardScreenEnded();
+            await pin.FlushAsync();
+
+            Assert.Equal(1, _plugin.Count("unpin"));
+            Assert.True(_plugin.Pinned);
+        }
+
+        // The same answers can come to the next screen's list or pin, while an
+        // unpin is still owed after a lost answer. [Claude Sonnet 5.5, 2026-11-30]
+        [Theory]
+        [InlineData("list", "PLG-001")]
+        [InlineData("list", "PLG-002")]
+        [InlineData("pin", "PLG-001")]
+        [InlineData("pin", "PLG-002")]
+        [InlineData("pin", "PLG-008")]
+        public async Task AnyAnswerThatOursIsGoneEndsTheOwedUnpin(string command, string code)
+        {
+            _plugin.Fail("unpin", "PLG-004", times: 3);
+            OverlayAutoPin pin = Create();
+            Publish(pin);
+            pin.OnRewardScreenEnded();
+            await pin.IdleAsync();
+            _plugin.Listed = false; // so a pin is sent when the list answers
+            _plugin.Fail(command, code);
+            Publish(pin, "Lex Prime Barrel");
+            await pin.IdleAsync();
+
+            Assert.False(_marker.Present);
+
+            _plugin.Pinned = true; // the user
+            await pin.FlushAsync();
+
+            Assert.Equal(3, _plugin.Count("unpin"));
+            Assert.True(_plugin.Pinned);
         }
 
         [Fact]
         public async Task OurPinThatCouldNotBeRemovedIsNotTakenForTheUsers()
         {
-            _plugin.Fail("unpin", "PLG-001");
+            _plugin.Fail("unpin", "PLG-004", times: 3); // lost answers: still ours
             OverlayAutoPin pin = Create();
             Publish(pin);
             pin.OnRewardScreenEnded();
@@ -247,7 +303,7 @@ namespace WFInfo.Tests.ScanPasses
         [Fact]
         public async Task APinThatChangesNothingDoesNotGiveOurPinAway()
         {
-            _plugin.Fail("unpin", "PLG-001");
+            _plugin.Fail("unpin", "PLG-004", times: 3); // lost answers: still ours
             OverlayAutoPin pin = Create();
             Publish(pin);
             pin.OnRewardScreenEnded();
@@ -263,7 +319,7 @@ namespace WFInfo.Tests.ScanPasses
         [Fact]
         public async Task ARefusedSecondPinDoesNotForgetTheFirst()
         {
-            _plugin.Fail("unpin", "PLG-001");
+            _plugin.Fail("unpin", "PLG-004", times: 3); // lost answers: still ours
             OverlayAutoPin pin = Create();
             Publish(pin);
             pin.OnRewardScreenEnded();

@@ -343,8 +343,9 @@ code type-checks without WPF/WinForms/Win32.
   unpin on `EeLog.MatchRewardEnd` and before the watch ends. Keep these rules:
   `list` before every pin, and no pin when `browser` is pinned; the state is
   Unknown from before the pin until its answer, and stays so after an answer
-  that leaves the pin possible (`MayHaveHappened`); only an ok unpin clears
-  our pin; `Scan/OverlayPinMarker.cs` is written before the pin (no marker, no
+  that leaves the pin possible (`MayHaveHappened`); only an ok unpin, or an
+  answer that ours is gone (`SaysOursIsGone`: PLG-001, 002, 008), clears our
+  pin; `Scan/OverlayPinMarker.cs` is written before the pin (no marker, no
   pin) and the next watch unpins what a dead one left; `FlushAsync` is bounded
   and never throws. Calls run in order, off the scan's path; failures go to
   `ReportOverlayFailure` (log + notice), never to the scan result. The
