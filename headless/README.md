@@ -24,7 +24,8 @@ The dev shell wires up native `libtesseract50.so`/`libleptonica-1.82.0.so`
 On macOS, Apple's Vision framework reads the reward-strip text with the Swift
 `RecognizeTextRequest` API (accurate mode; Vision can run it on the Neural
 Engine) and ScreenCaptureKit captures the screen. The helper needs macOS 15 or
-later.
+later. Before macOS 26 it reads one text region at a time (slower), because
+three or more at once hung.
 The default `--selfcheck` proves the Vision stack only: it does not run
 WFInfo's own pipeline (tessdata, System.Drawing). `--selfcheck --ocr
 tesseract` checks that pipeline.

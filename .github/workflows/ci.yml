@@ -155,15 +155,12 @@ jobs:
           deno lint
           deno test -A src
 
-  # Best effort, for an open question. The helper supports macOS 15, but on a
-  # macos-15 runner a wfinfo-mac call in the first Swift test gave no answer for
-  # 29 minutes (SonarQube run 46074547996); on macos-26 that test takes 5 s.
-  # The suite's time limits name the call that hangs and print its CPU use and
-  # a stack sample. Remove this job, or make it required, once that is settled.
+  # The helper's minimum is macOS 15. Why its own job: three or more text
+  # recognitions at once never returned on this runner, so the helper runs one
+  # at a time there (run 46374165712). [Claude Opus 5.5, 2026-11-30]
   macos15-helper:
-    name: macOS 15 Swift helper (best effort)
+    name: macOS 15 Swift helper
     runs-on: macos-15
-    continue-on-error: true
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
