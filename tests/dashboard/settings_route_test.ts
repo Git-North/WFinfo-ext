@@ -143,7 +143,7 @@ Deno.test("a cross-site or remote POST is refused and writes nothing", async () 
     });
     assertEquals(remote.status, 403);
     const remoteError = (await remote.json()).error;
-    assertStringIncludes(remoteError, "192.168.1.50 is another host");
+    assertStringIncludes(remoteError, "192.0.2.50 is another host");
     assertStringIncludes(remoteError, "WFINFO_SCAN_REMOTE=1");
 
     // A plain form post that is refused gets the HTML error page.

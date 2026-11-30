@@ -324,7 +324,7 @@ mod tests {
     fn only_a_real_time_out_names_the_milliseconds() {
         let deadline = Deadline {
             end: Instant::now(),
-            timeout: Duration::from_millis(10_000),
+            timeout: Duration::from_secs(10),
         };
         let message = |kind: io::ErrorKind| {
             connect_error(Path::new("/s"), &io::Error::from(kind), &deadline).message

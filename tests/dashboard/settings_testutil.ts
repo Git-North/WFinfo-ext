@@ -16,7 +16,12 @@ function realAppDirs(): string[] {
   ].filter((dir) => dir.length > 0).map(normalize);
 }
 
-const normalize = (dir: string): string => dir.replace(/\/+$/, "");
+/** Without trailing slashes. A loop, not a regex, so a long run of slashes costs nothing extra. [Claude Sonnet 5.5, 2026-11-30] */
+function normalize(dir: string): string {
+  let end = dir.length;
+  while (end > 0 && dir[end - 1] === "/") end--;
+  return dir.slice(0, end);
+}
 
 /** Throw when `appDir` is a real WFInfo app dir of this user. */
 export function guardNotRealAppDir(appDir: string, real = realAppDirs()): void {
@@ -57,6 +62,6 @@ export const loopback: Deno.ServeHandlerInfo = {
 };
 
 export const otherHost: Deno.ServeHandlerInfo = {
-  remoteAddr: { transport: "tcp", hostname: "192.168.1.50", port: 50000 },
+  remoteAddr: { transport: "tcp", hostname: "192.0.2.50", port: 50000 },
   completed: Promise.resolve(),
 };

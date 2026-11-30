@@ -92,7 +92,7 @@ namespace WFInfo.Scan
         public async Task<int> RunAsync(CancellationToken cancellation)
         {
             _tail = new LogTail(_logPath);
-            DateTime lastScanUtc = DateTime.MinValue;
+            DateTime lastScanEndUtc = DateTime.MinValue;
             int lastExit = 0;
 
             _out.WriteLine($"Watching {_logPath}");
@@ -117,7 +117,7 @@ namespace WFInfo.Scan
                             continue;
                         }
 
-                        TimeSpan sinceLast = DateTime.UtcNow - lastScanUtc;
+                        TimeSpan sinceLast = DateTime.UtcNow - lastScanEndUtc;
                         if (sinceLast.TotalSeconds < _options.CooldownSeconds)
                         {
                             _out.WriteLine($"  trigger ignored (cooldown): \"{trigger}\"");
@@ -125,8 +125,10 @@ namespace WFInfo.Scan
                         }
 
                         _out.WriteLine($"  reward screen detected: \"{trigger}\"");
-                        lastScanUtc = DateTime.UtcNow;
                         lastExit = await _scan().ConfigureAwait(false);
+                        // The cooldown counts from the end: a second line of this screen is only
+                        // handled after the scan, which can be longer than the cooldown. [Claude Sonnet 5.5, 2026-11-30]
+                        lastScanEndUtc = DateTime.UtcNow;
 
                         if (_options.Once) return lastExit;
                     }

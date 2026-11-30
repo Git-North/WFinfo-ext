@@ -14,11 +14,13 @@ namespace WFInfo.Scan
     /// (`list`): a window that is already pinned gets no pin. Unpin when EE.log
     /// shows the screen ended, and before the watch ends, whenever our pin is
     /// on or may be on: a pin whose answer was lost counts. An unpin that fails
-    /// is tried again, then kept for the next screen end and the exit. A marker
+    /// is tried again, then kept for the next screen end and the exit. An answer
+    /// that the window or Steam is gone forgets the pin instead: a later unpin
+    /// could take a pin the user made. A marker
     /// on disk lets the next watch undo the pin of one that crashed. Calls run
     /// one after another in the background, so a pin finishes before its unpin
     /// and the scan never waits. A failure never fails a scan: it is reported
-    /// through the callback. [Claude Sonnet 5.5, 2026-11-29]
+    /// through the callback. [Claude Sonnet 5.5, 2026-11-30]
     /// </summary>
     internal sealed class OverlayAutoPin
     {
@@ -171,6 +173,7 @@ namespace WFInfo.Scan
             OverlayPinResult list = await SendAsync(ListCommand).ConfigureAwait(false);
             if (!list.Ok)
             {
+                if (SaysOursIsGone(list.ErrorCode)) Forget();
                 // Without the list, a pin could not tell the user's window from a free one.
                 Report(PinCommand, list, record);
                 return;
@@ -199,6 +202,10 @@ namespace WFInfo.Scan
                 // make the pin ours; a pin that was ours stays ours.
                 _state = result.Changed(OverlayPin.Browser) || before == PinState.Ours ? PinState.Ours : PinState.None;
             }
+            else if (SaysOursIsGone(result.ErrorCode))
+            {
+                _state = PinState.None; // the line below deletes the marker
+            }
             else if (!MayHaveHappened(result.ErrorCode))
             {
                 _state = before;
@@ -210,8 +217,9 @@ namespace WFInfo.Scan
 
         /// <summary>
         /// Unpins when our pin is or may be on, with a further try after each
-        /// wait. The state stays until the plugin says ok, so a later screen end
-        /// tries again. Only the last failure is reported. [Claude Sonnet 5.5, 2026-11-29]
+        /// wait. The state stays until the plugin says ok or that ours is gone,
+        /// so a later screen end tries again after any other failure. Only the
+        /// last failure is reported. [Claude Sonnet 5.5, 2026-11-30]
         /// </summary>
         private async Task UnpinAsync(TimeSpan[] retryWaits)
         {
@@ -220,14 +228,13 @@ namespace WFInfo.Scan
             OverlayPinResult result = await SendAsync(UnpinCommand).ConfigureAwait(false);
             foreach (TimeSpan wait in retryWaits)
             {
-                // No socket, or nothing listening: Steam is gone, and a try soon after finds the same.
-                if (result.Ok || result.ErrorCode == "PLG-001" || result.ErrorCode == "PLG-002") break;
+                if (result.Ok || SaysOursIsGone(result.ErrorCode)) break;
                 await Task.Delay(wait).ConfigureAwait(false);
                 result = await SendAsync(UnpinCommand).ConfigureAwait(false);
             }
 
-            if (result.Ok) Forget();
-            else Report(UnpinCommand, result, null);
+            if (result.Ok || SaysOursIsGone(result.ErrorCode)) Forget();
+            if (!result.Ok) Report(UnpinCommand, result, null);
         }
 
         private void Forget()
@@ -235,6 +242,16 @@ namespace WFInfo.Scan
             _state = PinState.None;
             _marker.Delete();
         }
+
+        /// <summary>
+        /// No socket (PLG-001) or nothing listening (PLG-002): Steam is gone.
+        /// PLG-008: the window is not open. Why ours is then forgotten: whatever
+        /// is pinned later may be the user's, and a leftover pin of ours is the
+        /// smaller harm (the user's rule). Not tested with the real plugin.
+        /// [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        private static bool SaysOursIsGone(string code) =>
+            code == "PLG-001" || code == "PLG-002" || code == "PLG-008";
 
         /// <summary>
         /// The failures after which the plugin may still have done the pin: no

@@ -53,7 +53,7 @@ namespace WFInfo.ScanFlow.Tests.Errors
         // this fails, personal data can reach a report or record.
         // [Claude Sonnet 5.5, 2026-11-30]
         [Theory]
-        [InlineData("publicIp=85.1.2.3", "publicIp=<ip>")]
+        [InlineData("publicIp=192.0.2.50", "publicIp=<ip>")]
         [InlineData("bad line: 12.345 Sys [Info]: Logged in X", "bad line: <EE.log line removed>")]
         [InlineData("\"C:\\\\Users\\\\Joe\\\\x\"", "\"~\\\\x\"")]
         [InlineData("C:\\Users\\Joe\\x", "~\\x")]

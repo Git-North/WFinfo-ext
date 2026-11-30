@@ -66,9 +66,9 @@ Deno.test("lanAccess is off unless the file says true; only this computer change
           errorPage: (message) => message,
         },
       )).status;
-    assertEquals(await post("192.168.1.9", '{"lanAccess":true}'), 403);
+    assertEquals(await post("192.0.2.50", '{"lanAccess":true}'), 403);
     assertEquals((await readSettings(root)).settings.lanAccess, false);
-    assertEquals(await post("192.168.1.9", '{"overlayPin":true}'), 200);
+    assertEquals(await post("192.0.2.50", '{"overlayPin":true}'), 200);
     assertEquals(await post("::1", '{"lanAccess":true}'), 200);
     assertEquals((await readSettings(root)).settings.lanAccess, true);
   } finally {

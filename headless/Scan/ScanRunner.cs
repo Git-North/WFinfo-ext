@@ -176,6 +176,9 @@ namespace WFInfo.Scan
             }
 
             _publisher.DeleteStalePending();
+            // A request that an earlier scan stopped waiting for may have failed
+            // since; that code is not this scan's. [Claude Sonnet 5.5, 2026-11-30]
+            _cache.TakeFailureCode();
             // Why through the publisher, not record.Notice: later paths overwrite
             // that field, the publisher adds its notices to every record of the
             // scan. [Claude Sonnet 5.5, 2026-11-29]
@@ -571,10 +574,11 @@ namespace WFInfo.Scan
         private async Task<int> RunSecondCaptureAsync(Func<string, ScanResult> newRecord, Selection fast,
             VisionRewardScan.Attempt held, ScanResult shown, int exit, DateTime startedUtc, Stopwatch watch, bool notify)
         {
-            if (DateTime.UtcNow - startedUtc >= ExtraPassDeadline || ScreenEndSeen?.Invoke() == true) return exit;
             VisionRewardScan.Attempt extra = null;
             try
             {
+                // Inside the try: it reads EE.log, which can throw. [Claude Sonnet 5.5, 2026-11-30]
+                if (DateTime.UtcNow - startedUtc >= ExtraPassDeadline || ScreenEndSeen?.Invoke() == true) return exit;
                 var timer = Stopwatch.StartNew();
                 extra = _visionLayout.Run(fast.Candidate.Output, fast.Candidate.Window, null, NextCapturePath);
                 Main.AddLog($"Second capture: {extra.Parts.Count} names, distance {extra.MatchDistance} " +
@@ -586,8 +590,12 @@ namespace WFInfo.Scan
 
                 ScanResult record = newRecord(StageDeep);
                 FillVision(record, fast, extra);
-                record.ScreenshotPath = MoveToScreenshot(extra.SavedPng);
                 await PriceAsync(record, extra.Parts).ConfigureAwait(false);
+                // Asked again: the read and the prices take seconds, and a record now
+                // would pin over a closed screen. Before the screenshot moves, so
+                // nothing is left pending. [Claude Sonnet 5.5, 2026-11-30]
+                if (ScreenEndSeen?.Invoke() == true) return exit;
+                record.ScreenshotPath = MoveToScreenshot(extra.SavedPng);
                 return Complete(record, watch, notify && ScanNews.FoundNewNames(shown, record));
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
