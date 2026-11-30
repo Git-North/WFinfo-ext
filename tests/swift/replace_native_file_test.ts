@@ -40,7 +40,9 @@ macTest(
     await Deno.mkdir(`${dir}/new build`);
     await Deno.mkdir(`${dir}/out dir`);
     await Deno.writeTextFile(source, "new");
-    await Deno.chmod(source, 0o755);
+    // Why 0o700: not the mode of a new file, so it shows that the copy keeps the
+    // mode, and others get no access (Sonar S2612). [Claude Opus 5.5, 2026-11-30]
+    await Deno.chmod(source, 0o700);
     await Deno.writeTextFile(destination, "old");
     // A second name for the old file: an in-place overwrite would change it too.
     await Deno.link(destination, `${dir}/loaded-by-a-process`);
@@ -51,7 +53,7 @@ macTest(
     assertEquals(await Deno.readTextFile(destination), "new");
     assertTrue(await inode(destination) !== before, "same inode");
     assertEquals(await Deno.readTextFile(`${dir}/loaded-by-a-process`), "old");
-    assertEquals((await Deno.stat(destination)).mode! & 0o777, 0o755);
+    assertEquals((await Deno.stat(destination)).mode! & 0o777, 0o700);
     const left = Array.from(Deno.readDirSync(`${dir}/out dir`), (e) => e.name);
     assertEquals(left, ["lib.dylib"]);
   },

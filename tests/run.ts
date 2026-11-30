@@ -16,6 +16,7 @@
  * It needs cargo-llvm-cov and the llvm-tools component for Rust.
  */
 
+import { byText } from "./lib/by_text.ts";
 import { lineTotals, parseLcov, toSonarGeneric } from "./lib/lcov.ts";
 
 const SUITES = ["scripts", "dashboard", "rust", "swift", "dotnet"] as const;
@@ -99,7 +100,7 @@ async function filesBelow(dir: string, name: RegExp): Promise<string[]> {
     if (entry.isDirectory) found.push(...await filesBelow(path, name));
     else if (name.test(entry.name)) found.push(path);
   }
-  return found.sort();
+  return found.sort(byText);
 }
 
 // ---- suites ----------------------------------------------------------------
@@ -147,7 +148,7 @@ async function crates(): Promise<string[]> {
     "Cargo.toml",
     "*/Cargo.toml",
   ]);
-  return listed.split("\n").filter((line) => line !== "").sort();
+  return listed.split("\n").filter((line) => line !== "").sort(byText);
 }
 
 async function rust(coverage: string | undefined): Promise<void> {

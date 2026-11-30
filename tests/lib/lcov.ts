@@ -3,6 +3,8 @@
  * report SonarQube cannot read directly (the Swift helper, via llvm-cov).
  */
 
+import { byText } from "./by_text.ts";
+
 /** Hits per line number, per source file. */
 export type LineHits = Map<string, Map<number, number>>;
 
@@ -40,7 +42,7 @@ function escapeXml(value: string): string {
 export function toSonarGeneric(files: LineHits, root: string): string {
   const prefix = root.replaceAll("\\", "/").replace(/\/*$/, "/");
   const out = ['<coverage version="1">'];
-  const paths = [...files.keys()].sort();
+  const paths = [...files.keys()].sort(byText);
   for (const path of paths) {
     const normal = path.replaceAll("\\", "/");
     if (!normal.startsWith(prefix)) continue;
