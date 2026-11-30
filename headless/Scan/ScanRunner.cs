@@ -690,7 +690,9 @@ namespace WFInfo.Scan
             result.ScreenshotPath = Redact.HomePath(result.ScreenshotPath);
             ScanResult published = Persist(result, out bool keptPrevious);
             Print(result, saved: published != null);
-            if (keptPrevious) Console.WriteLine($"  kept:     the last good record ({published.Notice})");
+            // Why the null check: keptPrevious already implies a record, but only through
+            // Persist, which Sonar's S2259 can't follow. [Claude Opus 5.5, 2026-11-30]
+            if (published != null && keptPrevious) Console.WriteLine($"  kept:     the last good record ({published.Notice})");
             if (published != null && !keptPrevious && result.Trigger == TriggerWatch) AutoPin?.OnPublished(published);
 
             if (notify) SendNotification(result);
