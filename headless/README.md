@@ -48,6 +48,18 @@ dotnet run --project headless -- --scan --no-notify            # capture every d
 dotnet run --project headless -- --scan --watch                # scan on every reward screen
 ```
 
+- **Rust** builds two libraries: the reward layout (`macos/layout`, macOS
+  only) and the overlay plugin client (`native/overlay`). Both crates use the
+  2024 edition, which needs Rust 1.85 or newer, and pin 1.100.0 in
+  `rust-toolchain.toml`: rustup installs that version; a Rust from Homebrew
+  ignores the file and uses its own. Versions between the two are not tested.
+  The first build needs internet for the Rust packages. On Linux, Rust comes
+  from the flake (`nix develop`).
+- Without `cargo`, a macOS build fails with `cargo: command not found` and
+  `error MSB3073: The command "cargo rustc ... macos/layout/Cargo.toml" exited
+  with code 127`. A Linux build succeeds, prints `cargo not found: building
+  without the overlay plugin client (overlay pinning stays off).`, and has no
+  pin. With `cargo` present, a library that does not compile fails the build.
 - The project targets net9.0 and rolls forward to the newest installed runtime
   (`RollForward=Major`), so Homebrew's .NET is enough.
 - `mono-libgdiplus` and `tesseract` are optional. The developer modes
@@ -223,7 +235,8 @@ nix run .#scan-watch -- --log /path/EE.log    # watch a specific log
 | `--once` | scan on the first trigger, then exit (implies `--watch`) |
 | `--log <path>` | EE.log to watch; default is the Steam/Proton prefix, else `$WFINFO_EE_LOG` |
 | `--wait <seconds>` | keep re-capturing until a part is recognised (default 10 in watch mode) |
-| `--cooldown <seconds>` | ignore further triggers for this long after a scan starts (default 5) |
+| `--cooldown <seconds>` | ignore further triggers for this long after a scan ends (default 5) |
+| `--two-pass` | macOS: fast pass, then deep pass on the same capture, for a manual scan |
 
 The engines, market sheet and price cache are built once at start-up, so a
 triggered scan is one capture plus the OCR — about a second with a warm price
@@ -231,8 +244,51 @@ cache.
 
 The game writes the trigger line *before* the reward panel is on screen, so a
 triggered scan re-captures every 400 ms until a part is recognised or `--wait`
-runs out. A capture that finds nothing yet writes no record, so the dashboard
-only shows scans whose names were read.
+runs out.
+
+On macOS a triggered scan has two passes. Both records have the same
+`ScanId` and `Trigger: "watch"`:
+
+1. **Fast** (`Stage: "fast"`): Vision fast mode (`rewards --fast`), no tiles,
+   one read at the EE.cfg UI scale, else at the scale the last deep pass
+   estimated, else over the wide range. The re-capture loop runs here. The
+   record is published at once when it has parts. When the fast read of a
+   capture finds nothing (small UI scales), the loop reads that capture again
+   accurately at once; if that finds parts, it is the deep pass, and the scan
+   publishes only its record (`Stage: "deep"`).
+2. **Deep** (`Stage: "deep"`): always, also when the fast pass found parts or
+   found nothing (then it is the loop's last accurate read, not a second one).
+   After a fast read with parts, the runner gives the same capture back to the helper
+   (`--file`): accurate mode, tiles, and the unknown-scale second pass. The
+   deep record replaces the fast one. When the deep pass reads fewer parts
+   than the fast pass, or fails, the deep record keeps the fast parts (a
+   failure also sets `Notice`).
+
+Only the selected capture becomes `last.png`. `--two-pass` runs the same two
+passes for a manual scan (also with `--file`, the test path). Measured on
+Apple silicon with a synthetic 1920x1080 screen (`--file`, warm helper): fast
+record about 170 ms after start, deep record about 410 ms (known UI scale) or
+740 ms (unknown); one manual accurate pass about 270 ms. The first accurate
+call of a new process can take some seconds more (Vision prepares its model).
+
+A watch scan posts a desktop notification only when
+`wfinfo-ext-settings.json` has `notifications: true` (default off; read at
+each trigger; `--no-notify` still wins). The deep record notifies again only
+when it reads other names than the fast record (`ScanNews.FoundNewNames`).
+Linux and `--ocr tesseract` scans have one pass (`Stage: "single"`).
+
+**Keep-last-good.** Manual scans (`Trigger: "manual"`, CLI, hotkey,
+dashboard) read once, accurate (`Stage: "single"`). A record without choices
+(nothing found, or a failure) does not replace a previous record with
+choices: `latest.json` keeps that record with a `Notice` ("Last scan found
+nothing at 14:32", "Last scan failed at 14:32: CAP-001 Shutter"), and
+`last.png` stays. Only the record file changes (same atomic rename). The empty
+or failed record still goes into `scan-<stamp>.json` with its `ErrorCode`.
+Without a previous good record the empty or failed record is published. A
+deep pass that also found nothing follows the same rule. A new good record
+has no `Notice`. A record kept from an earlier scan also has `Stale: true`,
+and `/overlay` shows "Prices from an earlier scan" with the notice above the
+table.
 
 The watch is event-based on every OS: a file watcher on the log's folder
 (inotify on Linux, FSEvents on macOS, ReadDirectoryChangesW on Windows),
@@ -242,6 +298,56 @@ example, the Linux inotify watch limit), the watch checks every 250 ms and
 tries the watcher again every 10 s. Measured delay from the log line to the
 trigger: about 28 ms on macOS (FSEvents) and 6–17 ms on Linux (inotify); the
 earlier 250 ms poll took about 208 ms on Linux.
+
+On macOS an automatic scan takes two screenshots. After the in-depth pass of
+the first, it reads a new one in depth, to catch names that appear late. The
+second answer is used only when it matches more reward names, or as many with
+a smaller total spelling difference; on a tie the first stays. It is skipped when the reward screen has
+ended or 12 s have passed.
+
+### WFInfo-ext settings
+
+`<app dir>/wfinfo-ext-settings.json` holds two switches, both off by default:
+`{"version":1,"notifications":false,"overlayPin":false}`. `notifications`
+turns on the desktop notification for scans that the EE.log watch starts;
+`overlayPin` pins the overlay after a watch scan finds new reward names (see
+"Overlay auto-pin" below). The dashboard's Scan page
+writes the file; the runner only reads it (`Scan/ExtSettings.cs`), at each scan
+start and each watch trigger, so a change applies without a restart. A missing
+file means all off. An unreadable or invalid file also means all off, plus the
+warning SET-001 (Scroll).
+
+### Overlay auto-pin
+
+With `overlayPin` on, the EE.log watch (`--watch`) pins the Millennium
+plugin's `browser` window when a scan publishes reward names that this reward
+screen has not pinned for yet; a scan with no new names sends nothing. Before a
+pin, the watch asks the plugin which windows are pinned (`list`). If `browser`
+is pinned already, it sends nothing, so a window you pinned stays yours. If
+`list` fails, it does not pin. When EE.log shows the screen ended
+("MatchingService::EndSession" or "Relic timer closed", the lines WFInfo uses),
+and before the watch stops (Ctrl-C, SIGTERM, or SIGHUP for a closed terminal),
+it unpins a window that its own pin changed, or may have changed: after a pin
+whose answer was lost or unreadable (PLG-003, 004, 005, 010, 011, 017 or a
+`GEN-` code), it unpins too. A failed unpin is tried three times (waits of
+0.5 s and 2 s), reported once, and tried again at the next screen end and at
+exit. At exit the watch waits at most 15 s for these calls. When the answer
+says that Steam is gone (PLG-001, PLG-002) or that the window is not open
+(PLG-008), the watch forgets its pin: it deletes the marker file below and does
+not unpin later, because that could unpin a window that you pinned. A pin that
+Steam keeps after a restart then stays.
+
+Before each pin the watch writes `<app dir>/overlay-pin.json` (its process id
+and start time) and deletes it after the unpin. If it cannot write the file, it
+does not pin (DAT-005). When a watch starts and finds the file of a process
+that no longer runs (a crash or `kill -9`), it unpins once, also with
+`overlayPin` off. Known limit: if you pinned the browser yourself after such a
+crash, the next watch unpins it once.
+
+With `--once` the watch does not pin, because it would unpin at once. A manual
+scan never pins, because nothing would unpin it. A failed call never fails a
+scan: it is printed, logged, and added to that scan's notice (also on the
+scan's later deep record).
 
 ### Game access
 
@@ -301,7 +407,7 @@ the dashboard's Scan page; `dashboard/src/lib/scan.ts` parses it.
   "DurationMs": 1357,
   "CaptureSource": "grim",
   "CaptureTarget": "DP-2",
-  "ScreenshotPath": "/home/user/.config/WFInfo/scans/last.png",
+  "ScreenshotPath": "~/.config/WFInfo/scans/last.png",
   "ScreenshotWidth": 1920,
   "ScreenshotHeight": 1080,
   "UiScaling": 1.0,
@@ -328,6 +434,9 @@ the dashboard's Scan page; `dashboard/src/lib/scan.ts` parses it.
 }
 ```
 
+- `ScreenshotPath`, `CaptureTarget` (`--file`), `Error` and `CrashReport`
+  write the home folder as `~`; older records hold full paths. A path outside
+  the home folder stays as it is.
 - Keys are always present, except `OcrEngine` in records written before that
   field existed; numbers are `null` when unknown.
 - `CaptureSource`: `grim` (Linux capture), `screencapturekit` (macOS
@@ -346,8 +455,43 @@ the dashboard's Scan page; `dashboard/src/lib/scan.ts` parses it.
   `0` when a theme is forced.
 - `Best`/`BestDucats` follow the Windows overlay ranking; the same entry carries
   `"Best": true`.
-- A scan with no reward screen on screen still writes a record with
-  `Choices: []` (`Error: null`); a capture or database failure sets `Error`.
+- A scan with no reward screen on screen still writes a history record with
+  `Choices: []`, `Error: null` and `ErrorCode: "SCN-001"` (Hollow); a capture
+  or database failure sets `Error`. `latest.json` follows the keep-last-good
+  rule (see Automatic scanning).
+- `ScanId` (`yyyyMMdd_HHmmssfff-pid`), `Stage` (`fast`, `deep`, `single`),
+  `Trigger` (`watch`, `manual`): see Automatic scanning.
+- `ErrorCode`, `ErrorName`, `ErrorAction`: the catalog entry
+  (`errors/catalog.json`) of `Error` or of SCN-001. A failure with no entry
+  gets a generated `GEN-` code and a crash report (`CrashReport`, a `~/` path).
+- `Notice`: a note on a kept record, on a deep record that shows the fast
+  result, or about a failed overlay call; two notes are joined with "; ". Null
+  otherwise.
+- `Stale`: true only on a record kept from an earlier scan.
+
+## Errors and crash reports
+
+Every failure has a code from `errors/catalog.json` (see `errors/AGENTS.md`).
+The runner prints it on stderr and exits 2:
+
+```text
+ERROR SYS-004 Keystone: Helper path is wrong — WFINFO_MAC_HELPER names a file that does not exist.
+  Detail: WFINFO_MAC_HELPER names a missing file: '/nonexistent'
+  What to do: Fix the path in WFINFO_MAC_HELPER, or unset it to use the helper next to the runner.
+```
+
+- A known failure prints the code only. An unexpected error gets a generated
+  code (`GEN-xxxxxx` plus a name, the same code for the same bug) and a crash
+  report: `<app dir>/crash-reports/crash-<yyyy-MM-dd_HH.mm.ss>-<component>.txt`.
+  The line names the report. The newest 20 reports are kept.
+- A report has no personal data: home paths are `~`, and e-mail addresses,
+  IP addresses and EE.log lines are removed.
+- `wfinfo-mac` prints `wfinfo-mac: [CAP-001] <message>` on stderr; the runner
+  reads the code back. Usage errors have no code.
+- The reward layout library answers `{"error": {"code": "LAY-001", "message": "..."}}`.
+- `WFINFO_FAULT=crash` (developer hook) makes the runner fail on purpose, to
+  check the crash report. Set `HOME` and `CFFIXED_USER_HOME` to a temp root
+  first, so the report does not go into the real app dir.
 
 ## Environment
 

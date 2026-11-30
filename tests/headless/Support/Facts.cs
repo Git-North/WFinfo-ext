@@ -14,6 +14,12 @@ namespace WFInfo.Headless.Tests
 
         public static string Mac => OperatingSystem.IsMacOS() ? null : "needs macOS (Apple Vision)";
 
+        // Why a skip reason: without cargo there is no library to call, and the
+        // test must show as skipped, not passed. [Claude Sonnet 5.5, 2026-11-29]
+        public static string OverlayClient => WFInfo.Scan.OverlayPin.Available
+            ? null
+            : "needs libwfinfo_overlay (build headless with cargo installed)";
+
         public static string Sandbox => Tests.Sandbox.Active
             ? null
             : "needs the sandbox app-data folder: run through `deno run -A tests/run.ts dotnet`";
@@ -47,5 +53,11 @@ namespace WFInfo.Headless.Tests
     public sealed class MacSandboxFactAttribute : FactAttribute
     {
         public MacSandboxFactAttribute() => Skip = Needs.Mac ?? Needs.Sandbox;
+    }
+
+    /// <summary><see cref="MacSandboxFactAttribute"/> for a theory. [Claude Sonnet 5.5, 2026-11-30]</summary>
+    public sealed class MacSandboxTheoryAttribute : TheoryAttribute
+    {
+        public MacSandboxTheoryAttribute() => Skip = Needs.Mac ?? Needs.Sandbox;
     }
 }

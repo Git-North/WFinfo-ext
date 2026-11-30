@@ -55,6 +55,14 @@
     <Compile Include="Platform\*.cs" />
     <Compile Include="Scan\*.cs" />
     <Compile Include="macos\*.cs" />
+    <Compile Include="OverlayPin.cs" />
+    <Compile Include="Errors\*.cs" />
+  </ItemGroup>
+
+  <!-- The shared error catalog (errors/catalog.json), embedded so the runner
+       needs no file next to it on any OS. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\errors\catalog.json" LogicalName="WFInfo.errors.catalog.json" />
   </ItemGroup>
 
   <!--
@@ -67,13 +75,18 @@
     <MacHelperMinimumOS>15.0</MacHelperMinimumOS>
     <MacHelperArch Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">arm64</MacHelperArch>
     <MacHelperArch Condition="'$(MacHelperArch)' == ''">x86_64</MacHelperArch>
+    <!-- Every native binary is put in place through this step: on macOS it
+         gives the destination a new file (never an in-place overwrite). -->
+    <ReplaceNativeFile>$(MSBuildThisFileDirectory)native/ReplaceNativeFile.proj</ReplaceNativeFile>
   </PropertyGroup>
 
   <Target Name="BuildMacHelper" AfterTargets="Build"
           Condition="$([MSBuild]::IsOSPlatform('OSX'))"
           Inputs="$(MSBuildThisFileDirectory)macos/wfinfo-mac.swift;$(MSBuildThisFileFullPath)"
           Outputs="$(OutDir)wfinfo-mac">
-    <Exec Command="swiftc -O -target $(MacHelperArch)-apple-macos$(MacHelperMinimumOS) -o &quot;$(OutDir)wfinfo-mac&quot; &quot;$(MSBuildThisFileDirectory)macos/wfinfo-mac.swift&quot;" />
+    <MakeDir Directories="$(MSBuildThisFileDirectory)obj/mac-helper" />
+    <Exec Command="swiftc -O -target $(MacHelperArch)-apple-macos$(MacHelperMinimumOS) -o &quot;$(MSBuildThisFileDirectory)obj/mac-helper/wfinfo-mac&quot; &quot;$(MSBuildThisFileDirectory)macos/wfinfo-mac.swift&quot;" />
+    <MSBuild Projects="$(ReplaceNativeFile)" Properties="Source=$(MSBuildThisFileDirectory)obj/mac-helper/wfinfo-mac;Destination=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)', 'wfinfo-mac'))" />
   </Target>
 
   <!--
@@ -94,7 +107,7 @@
          tests), and cargo turns LTO off for a build that includes an rlib. -->
     <Exec Command="cargo rustc --release --locked --lib --crate-type cdylib --manifest-path &quot;$(MSBuildThisFileDirectory)macos/layout/Cargo.toml&quot;"
           EnvironmentVariables="CARGO_TARGET_DIR=$(MSBuildThisFileDirectory)obj/rust-layout" />
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)obj/rust-layout/release/libwfinfo_layout.dylib" DestinationFolder="$(OutDir)" />
+    <MSBuild Projects="$(ReplaceNativeFile)" Properties="Source=$(MSBuildThisFileDirectory)obj/rust-layout/release/libwfinfo_layout.dylib;Destination=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)', 'libwfinfo_layout.dylib'))" />
   </Target>
 
   <!-- macOS: `dotnet publish` copies only the build's .NET outputs, so copy the
@@ -102,7 +115,61 @@
        hosts skip this target. -->
   <Target Name="PublishMacHelper" AfterTargets="Publish" DependsOnTargets="BuildMacHelper;BuildRustLayout"
           Condition="$([MSBuild]::IsOSPlatform('OSX'))">
-    <Copy SourceFiles="$(OutDir)wfinfo-mac;$(OutDir)libwfinfo_layout.dylib" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <MSBuild Projects="$(ReplaceNativeFile)" Properties="Source=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)', 'wfinfo-mac'));Destination=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(PublishDir)', 'wfinfo-mac'))" />
+    <MSBuild Projects="$(ReplaceNativeFile)" Properties="Source=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)', 'libwfinfo_layout.dylib'));Destination=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(PublishDir)', 'libwfinfo_layout.dylib'))" />
+  </Target>
+
+  <!--
+    Every OS with a Rust toolchain: build the overlay plugin client
+    (headless/native/overlay, a cdylib that OverlayPin.cs calls through
+    [DllImport]) and copy it next to the runner. Without cargo the target is
+    skipped, the runner builds as before, and overlay pinning reports PLG-019.
+    macOS: `brew install rust`; Linux: cargo comes from the flake. A build
+    that cargo starts and fails does fail this build.
+    -p:BuildOverlayClient=false turns the target off.
+  -->
+  <PropertyGroup>
+    <BuildOverlayClient Condition="'$(BuildOverlayClient)' == ''">true</BuildOverlayClient>
+    <RustOverlayDirectory>$(MSBuildThisFileDirectory)native/overlay</RustOverlayDirectory>
+    <RustOverlayLibrary Condition="$([MSBuild]::IsOSPlatform('OSX'))">libwfinfo_overlay.dylib</RustOverlayLibrary>
+    <RustOverlayLibrary Condition="$([MSBuild]::IsOSPlatform('Windows'))">wfinfo_overlay.dll</RustOverlayLibrary>
+    <RustOverlayLibrary Condition="'$(RustOverlayLibrary)' == ''">libwfinfo_overlay.so</RustOverlayLibrary>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <RustOverlaySource Include="$(MSBuildThisFileDirectory)native/overlay/src/**/*.rs;$(MSBuildThisFileDirectory)native/overlay/Cargo.toml;$(MSBuildThisFileDirectory)native/overlay/Cargo.lock" />
+  </ItemGroup>
+
+  <Target Name="FindCargo" Condition="'$(BuildOverlayClient)' == 'true'">
+    <Exec Command="cargo --version" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true"
+          StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="CargoExitCode" />
+    </Exec>
+    <Message Condition="'$(CargoExitCode)' != '0'" Importance="high"
+             Text="cargo not found: building without the overlay plugin client (overlay pinning stays off)." />
+  </Target>
+
+  <!-- The order matters: CompileRustOverlay's condition needs FindCargo's
+       result, and MSBuild reads a target's condition before it runs that
+       target's own dependencies. -->
+  <Target Name="BuildRustOverlay" AfterTargets="Build" DependsOnTargets="FindCargo;CompileRustOverlay" />
+
+  <!-- WorkingDirectory: rustup reads rust-toolchain.toml from there.
+       crate-type cdylib: the crate is also an rlib for its tests, and cargo
+       drops LTO when it builds both. -->
+  <Target Name="CompileRustOverlay"
+          Condition="'$(BuildOverlayClient)' == 'true' And '$(CargoExitCode)' == '0'"
+          Inputs="@(RustOverlaySource)"
+          Outputs="$(OutDir)$(RustOverlayLibrary)">
+    <Exec Command="cargo rustc --release --locked --lib --crate-type cdylib" WorkingDirectory="$(RustOverlayDirectory)"
+          EnvironmentVariables="CARGO_TARGET_DIR=$(MSBuildThisFileDirectory)obj/rust-overlay" />
+    <MSBuild Projects="$(ReplaceNativeFile)" Properties="Source=$(MSBuildThisFileDirectory)obj/rust-overlay/release/$(RustOverlayLibrary);Destination=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)', '$(RustOverlayLibrary)'))" />
+  </Target>
+
+  <!-- `dotnet publish` copies only the build's .NET outputs. -->
+  <Target Name="PublishRustOverlay" AfterTargets="Publish" DependsOnTargets="BuildRustOverlay">
+    <MSBuild Condition="Exists('$(OutDir)$(RustOverlayLibrary)')" Projects="$(ReplaceNativeFile)"
+             Properties="Source=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)', '$(RustOverlayLibrary)'));Destination=$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(PublishDir)', '$(RustOverlayLibrary)'))" />
   </Target>
 
   <ItemGroup>

@@ -15,6 +15,7 @@
  * server-rendered markup.
  */
 
+import { lookupNamed } from "./errors.ts";
 import { escapeHtml } from "./html.ts";
 import type { ScanChoiceView, ScanView } from "./view.ts";
 
@@ -97,8 +98,26 @@ export function overlayBodyHtml(state: OverlayState): string {
 
   const parts: string[] = [`<p class="wf-ov__meta">Scan ${time}</p>`];
 
+  // Above the table: old prices must never pass as those of this screen.
+  // [Claude Sonnet 5.5, 2026-11-29]
+  if (scan.stale) {
+    parts.push(notice(
+      "error",
+      "Prices from an earlier scan",
+      escapeHtml(scan.notice ?? "The newest scan gave no result."),
+    ));
+  } else if (scan.notice) {
+    parts.push(notice("info", "Note", escapeHtml(scan.notice)));
+  }
+
   if (scan.error !== null) {
-    parts.push(notice("error", "Scan error", escapeHtml(scan.error)));
+    // Short on purpose, the page lies over the game: code, name, one line.
+    // [Claude Sonnet 5.5, 2026-11-30]
+    const name = lookupNamed(scan.errorCode, scan.errorName)?.name ??
+      scan.errorName;
+    const title = ["Scan error", scan.errorCode, scan.errorCode && name]
+      .filter(Boolean).join(" ");
+    parts.push(notice("error", title, escapeHtml(scan.error)));
   }
 
   if (scan.choices.length === 0) {

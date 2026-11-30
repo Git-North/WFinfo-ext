@@ -38,7 +38,11 @@ Tests next to dashboard sources (`dashboard/src/**/*_test.ts`) stay there.
   `[SandboxFact]` or `[MacSandboxFact]` and get the folder through `Sandbox`,
   which refuses a folder without the marker. A plain `dotnet test` skips them.
 - Tests need no network, no game, and no Screen Recording permission. Live
-  capture goes through a stand-in helper (`FakeCaptureHelper`).
+  capture goes through a stand-in helper (`FakeCaptureHelper`); the overlay
+  plugin is a stand-in on a temporary socket (`PluginSocket`), never the real
+  one. A watch process a test starts must get `OVERLAY_AUTOPIN_SOCKET`.
+- A test that cannot run must be skipped by its attribute
+  (`Support/Facts.cs`), never return early and pass.
 
 ## Purpose
 

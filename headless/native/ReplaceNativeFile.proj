@@ -1,0 +1,27 @@
+<Project DefaultTargets="Replace">
+
+  <!--
+    Puts one native binary (the Swift helper, a Rust library) at Destination;
+    Source and Destination are absolute paths.
+
+    macOS: the file is copied under a temporary name and renamed over the
+    destination, so the destination is a new file. Overwriting a signed binary
+    or dylib in place keeps its inode, and the kernel then keeps the old code
+    signature and kills the program ("Code Signature Invalid"). Do not rely on
+    how a copy task writes: this step must give a new inode with any SDK
+    (tests/swift/replace_native_file_test.ts checks it). Other hosts: a plain
+    copy.
+  -->
+  <PropertyGroup>
+    <Pending>$(Destination).$([System.Guid]::NewGuid().ToString('N')).new</Pending>
+  </PropertyGroup>
+
+  <Target Name="Replace">
+    <Error Condition="'$(Source)' == '' Or '$(Destination)' == ''" Text="ReplaceNativeFile needs Source and Destination." />
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(Destination)'))" />
+    <Exec Condition="$([MSBuild]::IsOSPlatform('OSX'))"
+          Command="cp -f &quot;$(Source)&quot; &quot;$(Pending)&quot; &amp;&amp; mv -f &quot;$(Pending)&quot; &quot;$(Destination)&quot;" />
+    <Copy Condition="!$([MSBuild]::IsOSPlatform('OSX'))" SourceFiles="$(Source)" DestinationFiles="$(Destination)" />
+  </Target>
+
+</Project>

@@ -219,6 +219,45 @@ namespace WFInfo.Headless.Tests
             AssertNoLeftovers();
         }
 
+        // Fails if an ArgumentException from inside a scan escapes again: in a
+        // watch that ends the watch. Why a NUL in --file: Path.GetFullPath throws
+        // exactly that in the running scan, with no test seam. [Claude Sonnet 5.5, 2026-11-29]
+        [MacSandboxFact]
+        public async Task An_argument_error_inside_a_scan_is_a_coded_record()
+        {
+            (int exit, JObject record, string output) = await Scan("--file", "a\0b.png", "--ui-scale", "0.9");
+
+            Assert.True(exit == 1, output);
+            Assert.StartsWith("GEN-", (string)record["ErrorCode"]);
+            // The record's path has the home folder as ~, so only its name is compared.
+            Assert.Equal(Path.GetFileName((string)record["CrashReport"]),
+                Path.GetFileName(Assert.Single(Directory.GetFiles(Path.Combine(Sandbox.AppDir, "crash-reports")))));
+        }
+
+        // Records are shown and shared: if this fails, they hold the home folder
+        // (and so the user name) again. [Claude Sonnet 5.5, 2026-11-30]
+        [MacSandboxFact]
+        public async Task A_record_writes_the_home_folder_as_a_tilde()
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string shot = Path.Combine(home, "shot.png");
+            File.Copy(_screen.Png, shot, overwrite: true);
+
+            (int exit, JObject record, string output) = await Scan("--file", shot, "--ui-scale", "0.9");
+
+            Assert.True(exit == 0, output);
+            Assert.Equal("~/shot.png", (string)record["CaptureTarget"]);
+            Assert.StartsWith("~/", (string)record["ScreenshotPath"]);
+            Assert.EndsWith("/scans/last.png", (string)record["ScreenshotPath"]);
+
+            // The failed scan keeps the good latest.json, so its record is the newest in the history.
+            await Scan("--file", Path.Combine(home, "absent.png"), "--ui-scale", "0.9");
+            record = JObject.Parse(File.ReadAllText(Directory.GetFiles(ScanPaths.ScansDir, "scan-*.json")
+                .OrderBy(file => new FileInfo(file).LastWriteTimeUtc).Last()));
+            Assert.Contains("~", (string)record["Error"]);
+            Assert.DoesNotContain(home, record.ToString());
+        }
+
         [MacSandboxFact]
         public async Task A_triggered_scan_captures_again_until_the_panel_is_there()
         {

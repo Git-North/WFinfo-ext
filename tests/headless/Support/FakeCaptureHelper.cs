@@ -12,7 +12,14 @@ namespace WFInfo.Headless.Tests
     /// one is id 1). `rewards` writes a marker to the --save path and answers
     /// from a canned file named after its target: display-1.json,
     /// display-2.json or window-42.json. A file "first-call-empty" makes the
-    /// first `rewards` call answer with no lines.
+    /// first `rewards` call answer with no lines. "fast.json" answers every
+    /// `--fast` call and "file.json" every other `--file` call (the accurate
+    /// read of a capture); the file "fail-file" makes that read fail. Why: a
+    /// test must see which read gave which answer. "fail-after-save" makes a
+    /// capture fail after it saved its PNG. "end-on-live" holds a log's path:
+    /// an accurate live capture then appends a screen-end line to that log.
+    /// "lock-on-fast" holds a log's path: a fast live capture makes it unreadable.
+    /// [Claude Sonnet 5.5, 2026-11-30]
     /// </summary>
     internal sealed class FakeCaptureHelper : IDisposable
     {
@@ -27,12 +34,14 @@ namespace WFInfo.Headless.Tests
                 command=$1
                 echo "$*" >> "$fix/calls"
                 shift
-                display= window= save=
+                display= window= save= file= fast=
                 while [ $# -gt 0 ]; do
                   case $1 in
                     --display) display=$2; shift ;;
                     --window) window=$2; shift ;;
                     --save) save=$2; shift ;;
+                    --file) file=$2; shift ;;
+                    --fast) fast=1 ;;
                   esac
                   shift
                 done
@@ -42,7 +51,13 @@ namespace WFInfo.Headless.Tests
                   rewards)
                     if [ -n "$window" ]; then key=window-$window; else key=display-$display; fi
                     if [ -f "$fix/fail" ]; then echo "wfinfo-mac: $(cat "$fix/fail")" >&2; exit 1; fi
+                    if [ -n "$file" ] && [ -z "$fast" ] && [ -f "$fix/fail-file" ]; then echo "wfinfo-mac: $(cat "$fix/fail-file")" >&2; exit 1; fi
+                    if [ -z "$file" ] && [ -n "$fast" ] && [ -f "$fix/lock-on-fast" ]; then chmod 000 "$(cat "$fix/lock-on-fast")"; fi
+                    if [ -z "$file" ] && [ -z "$fast" ] && [ -f "$fix/end-on-live" ]; then echo '2.0 Script [Info]: Relic timer closed' >> "$(cat "$fix/end-on-live")"; fi
+                    if [ -z "$file" ] && [ -z "$fast" ] && [ -f "$fix/fail-live" ]; then echo "wfinfo-mac: $(cat "$fix/fail-live")" >&2; exit 1; fi
                     if [ -n "$save" ]; then printf 'capture of %s' "$key" > "$save"; fi
+                    if [ -n "$save" ] && [ -f "$fix/fail-after-save" ]; then echo "wfinfo-mac: $(cat "$fix/fail-after-save")" >&2; exit 1; fi
+                    if [ -n "$fast" ] && [ -f "$fix/fast.json" ]; then key=fast; elif [ -n "$file" ] && [ -z "$fast" ] && [ -f "$fix/file.json" ]; then key=file; fi
                     if [ -f "$fix/first-call-empty" ]; then rm "$fix/first-call-empty"; key=empty; fi
                     sed "s|__SAVE__|$save|" "$fix/$key.json" ;;
                 esac

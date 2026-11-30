@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Tesseract;
+using WFInfo.Errors;
 using WFInfo.MacOS;
 using WFInfo.Scan;
 using WFInfo.Services.HDRDetection;
@@ -52,10 +53,34 @@ namespace WFInfo
         private const int ExitSomeFailed = 1;
         private const int ExitFatal = 2;
 
+        internal static HttpMessageHandler PriceHandler { get; set; }
+
+        /// <summary>
+        /// Top-level guard: any exception that escapes a mode writes a crash
+        /// report and prints "ERROR &lt;code&gt; &lt;name&gt;: … (crash report: …)", exit 2.
+        /// </summary>
         public static async Task<int> Main(string[] args)
+        {
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+                ErrorConsole.Fail(e.ExceptionObject as Exception ?? new InvalidOperationException("unhandled non-exception object"), "runner", true);
+            try
+            {
+                return await RunMode(args).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                return ErrorConsole.Fail(ex, "runner", true);
+            }
+        }
+
+        private static async Task<int> RunMode(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
             ConfigureEnvironment();
+
+            // Developer hook: proves the guard and the crash report end to end.
+            if (Environment.GetEnvironmentVariable("WFINFO_FAULT") == "crash")
+                throw new InvalidOperationException("forced failure (WFINFO_FAULT=crash)");
 
             string[] clean = args ?? Array.Empty<string>();
             if (clean.Length == 0)
@@ -174,6 +199,7 @@ namespace WFInfo
                         ApplicationSettings.GlobalReadonlySettings,
                         windowService,
                         new HeadlessHDRDetector(false));
+                    RequireEngines(suiteService);
                     Console.WriteLine("OCR engine ready.");
                     Console.WriteLine();
 
@@ -199,8 +225,8 @@ namespace WFInfo
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Test execution failed: {ex}");
-                return ExitFatal;
+                await Console.Error.WriteLineAsync("Test execution failed.").ConfigureAwait(false);
+                return ErrorConsole.Fail(ex, "ocr-suite");
             }
         }
 
@@ -228,6 +254,10 @@ namespace WFInfo
                 PrintScanUsage();
                 return ExitFatal;
             }
+            catch (ScanFailure ex)
+            {
+                return ErrorConsole.Fail(ex, "scan");
+            }
 
             if (options.Help)
             {
@@ -253,9 +283,9 @@ namespace WFInfo
 
                 var data = new Data(ApplicationSettings.GlobalReadonlySettings, processFinder, windowService)
                 {
-                    marketItems = LoadLocalJson(ScanPaths.MarketItems, "market_items.json"),
-                    marketData = LoadLocalJson(ScanPaths.MarketData, "market_data.json"),
-                    nameData = LoadLocalJson(ScanPaths.NameData, "name_data.json"),
+                    marketItems = LoadLocalJson(ScanPaths.MarketItems, "DAT-001"),
+                    marketData = LoadLocalJson(ScanPaths.MarketData, "DAT-002"),
+                    nameData = LoadLocalJson(ScanPaths.NameData, "DAT-003"),
                 };
                 WFInfoMain.dataBase = data;
 
@@ -267,6 +297,12 @@ namespace WFInfo
                     double? uiScale = options.UiScaleMode == "auto"
                         ? EeLog.ReadUiScale(options.LogPath)
                         : options.UiScale;
+                    if (options.UiScaleMode == "auto" && uiScale == null)
+                    {
+                        string note = $"{ErrorCatalog.Get("LOG-003")}: estimating the UI scale from the text";
+                        Console.Error.WriteLine("WARNING " + note);
+                        WFInfoMain.AddLog(note);
+                    }
                     vision = new VisionRewardScan(uiScale);
                 }
                 var tesseractService = vision == null ? new TesseractService() : null;
@@ -277,8 +313,12 @@ namespace WFInfo
                         ApplicationSettings.GlobalReadonlySettings,
                         windowService,
                         new HeadlessHDRDetector(false));
+                    RequireEngines(tesseractService);
 
-                    using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) })
+                    // Tests give their own handler, so no scan test needs the network.
+                    // [Claude Sonnet 5.5, 2026-11-29]
+                    using (var http = new HttpClient(PriceHandler ?? new HttpClientHandler(), PriceHandler == null)
+                        { Timeout = TimeSpan.FromSeconds(20) })
                     {
                         http.DefaultRequestHeaders.UserAgent.ParseAdd(
                             "WFInfo/" + WFInfoMain.BuildVersion + " (+https://github.com/cernoh/WFinfo-ext)");
@@ -303,8 +343,7 @@ namespace WFInfo
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Scan failed: {ex}");
-                return ExitFatal;
+                return ErrorConsole.Fail(ex, "scan");
             }
         }
 
@@ -313,27 +352,35 @@ namespace WFInfo
         /// screen the game announces. The OCR engines, market sheet and price
         /// cache are already built by the caller, so each triggered scan is one
         /// capture plus the OCR — the reason an answer arrives in well under a
-        /// second. Ctrl-C (or SIGTERM) stops the watch.
+        /// second. Ctrl-C, SIGTERM or SIGHUP stops the watch.
         /// </summary>
         private static async Task<int> WatchAsync(ScanOptions options, ScanRunner runner)
         {
             string logPath = EeLog.Resolve(options.LogPath);
             if (logPath == null)
             {
-                Console.Error.WriteLine(
+                ErrorConsole.Print("LOG-001",
                     options.LogPath != null
-                        ? $"ERROR: no such log file: {Path.GetFullPath(options.LogPath)}"
-                        : "ERROR: Warframe's EE.log was not found. Start the game once, "
-                          + "or pass --log <path>. Looked in:");
+                        ? $"no such log file: {Path.GetFullPath(options.LogPath)}"
+                        : "looked in:");
                 if (options.LogPath == null)
                 {
                     foreach (string candidate in EeLog.CandidatePaths())
-                        Console.Error.WriteLine("  " + candidate);
+                        await Console.Error.WriteLineAsync("  " + Redact.Path(candidate)).ConfigureAwait(false);
                 }
                 return ExitFatal;
             }
 
-            // Ctrl-C and SIGTERM both stop the watch between scans, so a kill
+            // Said once at the start, not at every trigger; each record carries the
+            // warning too (ScanRunner.RunWatchAsync). [Claude Sonnet 5.5, 2026-11-29]
+            ExtSettings atStart = ExtSettings.Load();
+            if (atStart.WarningCode != null)
+            {
+                ErrorConsole.Print(atStart.WarningCode, atStart.WarningDetail);
+                WFInfoMain.AddLog($"{atStart.WarningCode}: {atStart.WarningDetail}");
+            }
+
+            // Ctrl-C, SIGTERM and SIGHUP (a closed terminal) stop the watch between scans, so a kill
             // never lands in the middle of writing a scan record. The handlers
             // are detached before the source is disposed: a ProcessExit-time
             // signal would otherwise cancel a disposed source and abort.
@@ -344,44 +391,74 @@ namespace WFInfo
                 cancellation.Cancel();
             };
             Console.CancelKeyPress += onCancelKeyPress;
-            using PosixSignalRegistration term = PosixSignalRegistration.Create(
-                PosixSignal.SIGTERM,
-                context =>
-                {
-                    context.Cancel = true;
-                    cancellation.Cancel();
-                });
+            Action<PosixSignalContext> onSignal = context =>
+            {
+                context.Cancel = true;
+                cancellation.Cancel();
+            };
+            using PosixSignalRegistration term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, onSignal);
+            // Why SIGHUP too: closing the terminal would end the watch with the overlay still pinned.
+            // [Claude Sonnet 5.5, 2026-11-29]
+            using PosixSignalRegistration hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, onSignal);
+
+            // No pin with --once: the watch ends right after the scan, so the pin
+            // would go on and off at once, with two flashes of the overlay.
+            // [Claude Sonnet 5.5, 2026-11-29]
+            OverlayAutoPin autoPin = options.Once ? null : new OverlayAutoPin(
+                () => ExtSettings.Load().OverlayPin,
+                command => OverlayPin.RequestAsync(command, command == "list" ? null : OverlayPin.Browser),
+                runner.ReportOverlayFailure,
+                new OverlayPinMarker(Path.Combine(ScanPaths.AppDir, OverlayPinMarker.FileName)));
+            runner.AutoPin = autoPin;
+            autoPin?.RecoverAfterCrash();
 
             try
             {
-                var watcher = new ScanWatcher(logPath, options, runner.RunAsync, Console.Out);
+                var watcher = new ScanWatcher(logPath, options, runner.RunWatchAsync, Console.Out,
+                    autoPin == null ? null : autoPin.OnRewardScreenEnded);
+                runner.ScreenEndSeen = watcher.ScreenEndSeen;
                 return await watcher.RunAsync(cancellation.Token).ConfigureAwait(false);
             }
             finally
             {
+                // Unpin what we pinned (also after Ctrl-C and the signals) before leaving.
+                if (autoPin != null) await autoPin.FlushAsync().ConfigureAwait(false);
                 Console.CancelKeyPress -= onCancelKeyPress;
                 cancellation.Dispose();
             }
         }
 
-        /// <summary>Reads one of WFInfo's cached database files; empty on failure.</summary>
-        private static JObject LoadLocalJson(string path, string label)
+        /// <summary>
+        /// Reads one of WFInfo's cached database files. A missing or unreadable
+        /// file is its catalog code (DAT-001/002/003): an error-severity code
+        /// stops the scan (ScanFailure); a warning is printed and gives an
+        /// empty object.
+        /// </summary>
+        private static JObject LoadLocalJson(string path, string code)
         {
+            string problem = null;
+            Exception cause = null;
             if (!File.Exists(path))
             {
-                Console.Error.WriteLine($"WARNING: {label} missing at {path}; run the app or the OCR suite once to cache it.");
-                return new JObject();
+                problem = $"{Path.GetFileName(path)} missing at {path}";
+            }
+            else
+            {
+                try
+                {
+                    return JObject.Parse(File.ReadAllText(path));
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
+                {
+                    problem = $"cannot read {Path.GetFileName(path)}: {ex.Message}";
+                    cause = ex;
+                }
             }
 
-            try
-            {
-                return JObject.Parse(File.ReadAllText(path));
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"WARNING: cannot parse {label}: {ex.Message}");
-                return new JObject();
-            }
+            if (ErrorCatalog.Get(code)?.Severity == "error")
+                throw new ScanFailure(code, Redact.Text(problem), cause);
+            ErrorConsole.Print(code, problem);
+            return new JObject();
         }
 
         private static void PrintScanUsage()
@@ -402,6 +479,7 @@ namespace WFInfo
             Console.WriteLine("  --ttl <hours>     price-cache lifetime in hours (default 6)");
             Console.WriteLine("  --no-notify       do not post the desktop notification");
             Console.WriteLine("  --json            print the scan record to stdout");
+            Console.WriteLine("  --two-pass        macOS: fast pass, then deep pass on the same capture (as --watch does)");
             Console.WriteLine();
             Console.WriteLine("Watch mode (scan automatically when the game shows a reward screen):");
             Console.WriteLine("  --watch           tail Warframe's EE.log and scan on every reward screen");
@@ -503,6 +581,10 @@ namespace WFInfo
                 Console.Error.WriteLine("ERROR: " + ex.Message);
                 return ExitFatal;
             }
+            catch (ScanFailure ex)
+            {
+                return ErrorConsole.Fail(ex, "selfcheck");
+            }
 
             Console.WriteLine("OCR engine: " + engineName);
             string debugOut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WFInfo", "selfcheck.png");
@@ -523,8 +605,8 @@ namespace WFInfo
                 }
                 catch (InvalidOperationException ex)
                 {
-                    Console.Error.WriteLine("Self-check failed: " + ex.Message);
-                    return ExitFatal;
+                    await Console.Error.WriteLineAsync("Self-check failed.").ConfigureAwait(false);
+                    return ErrorConsole.Fail(ex, "selfcheck");
                 }
             }
 
@@ -547,6 +629,7 @@ namespace WFInfo
                         ApplicationSettings.GlobalReadonlySettings,
                         windowService,
                         new HeadlessHDRDetector(false));
+                    RequireEngines(tesseractService);
 
                     using (var image = RenderSampleImage())
                     {
@@ -571,8 +654,8 @@ namespace WFInfo
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Self-check failed: {ex}");
-                return ExitFatal;
+                await Console.Error.WriteLineAsync("Self-check failed.").ConfigureAwait(false);
+                return ErrorConsole.Fail(ex, "selfcheck");
             }
         }
 
@@ -620,6 +703,18 @@ namespace WFInfo
                 // fall through to generic
             }
             return FontFamily.GenericSansSerif;
+        }
+
+        /// <summary>
+        /// OCR.InitForTest keeps going when Tesseract cannot start, so a scan
+        /// would report "no reward screen" instead. Fail with OCR-002 when an
+        /// engine was asked for and none exists (null: Vision, no Tesseract).
+        /// </summary>
+        private static void RequireEngines(TesseractService service)
+        {
+            if (service != null && service.FirstEngine == null)
+                throw new ScanFailure("OCR-002",
+                    "see debug.log; Linux: run in `nix develop`, macOS: `brew install tesseract`");
         }
 
         /// <summary>

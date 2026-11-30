@@ -53,7 +53,8 @@ is then a start error.
 
 ## Data sources
 
-The dashboard reads WFInfo's local application data and never writes to it:
+The dashboard reads WFInfo's local application data. It writes one file only,
+`<data dir>/WFInfo/wfinfo-ext-settings.json` (the scan settings, see below):
 
 - `<data dir>/WFInfo/debug.log` — log tail and reward-screen events.
 - `<data dir>/WFInfo/ocr_runs/` — OCR suite results (written by the headless
@@ -89,6 +90,18 @@ Above the button, two lists pick what the scan captures:
   all-clients`); under another compositor the list stays empty and the display
   choice still works.
 
+Below the button, **Scan settings** has two switches. Both are off by default:
+
+- **Notify on automatic scans** — a desktop notification for each scan that
+  the EE.log watcher starts. Scans from this page and the hotkey never notify.
+- **Pin the overlay after a scan** — keep the overlay on screen after a scan
+  that found part names.
+
+A change is saved at once (`POST /settings`; without JavaScript, press **Save
+settings**). The file is `wfinfo-ext-settings.json` in the app dir,
+`{"version":1,"notifications":false,"overlayPin":false,"lanAccess":false}`. The scanner reads it
+at each scan, so no restart is needed. `GET /api/settings` returns it.
+
 **Refresh lists** re-reads both lists, so a window that just opened (Warframe,
 for example) appears without a page reload. The choice is resolved when the
 scan starts: a window that closed in the meantime is reported, and no scan
@@ -109,12 +122,17 @@ scan record and screenshot; the runner writes them.
 |---|---|
 | `WFINFO_SCAN_CMD` | Shell command that runs one scan, instead of the default. |
 | `WFINFO_SCAN_ROOT` | Checkout the default command builds the runner from. |
-| `WFINFO_SCAN_REMOTE` | Set to `1` to accept scan requests from another host, and to show it the display and window lists. Default: loopback only. |
+| `WFINFO_SCAN_REMOTE` | Set to `1` to accept scan requests from another host, and to show it the display and window lists. Default: loopback only. Also needed when the dashboard is reached under another name (a reverse proxy or a host alias): scan, settings and window-list requests must name `localhost`, `127.0.0.1` or `[::1]` in their Host header. |
 
 The dashboard has no login. A scan is accepted only from the page itself (no
 cross-site post) and, by default, only from the host that serves the page.
 The display and window lists show window titles, so by default only that host
 gets them too; another host sees empty lists and a note. Do not expose the dashboard to an untrusted network with `WFINFO_SCAN_REMOTE=1`.
+
+By default the dashboard listens on this computer only (`127.0.0.1` and `::1`).
+The **Open to the local network** switch on the Scan page makes it listen on
+the local network too, from its next start. It does not open it to the
+internet, and it can be changed only on this computer.
 
 ## In-game overlay
 

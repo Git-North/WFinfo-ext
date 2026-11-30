@@ -74,6 +74,42 @@ namespace WFInfo.Headless.Tests
             Assert.Contains("Stopped watching.", _output.ToString());
         }
 
+        // The loop reads the log again only after the scan. If this fails, a second
+        // trigger line of one screen, queued during a long scan, scans again. The
+        // end asserts that a really new screen still scans. [Claude Sonnet 5.5, 2026-11-30]
+        [Fact]
+        public async Task The_cooldown_counts_from_the_end_of_a_long_scan()
+        {
+            var watcher = new ScanWatcher(
+                _log, ScanOptions.Parse(new[] { "--watch", "--cooldown", "1" }),
+                async () =>
+                {
+                    if (Interlocked.Increment(ref _scans) == 1)
+                    {
+                        File.AppendAllText(_log, "Pause countdown done\n");
+                        await Task.Delay(TimeSpan.FromSeconds(1.5)); // longer than the cooldown
+                    }
+                    _output.WriteLine("scan ran");
+                    return 0;
+                },
+                _output);
+            Task<int> run = Task.Run(() => watcher.RunAsync(_stop.Token));
+            _output.WaitFor("trigger:");
+
+            File.AppendAllText(_log, "Got rewards\n");
+            Assert.True(SpinWait.SpinUntil(() =>
+                _output.ToString().Contains("trigger ignored (cooldown): \"Pause countdown done\"")
+                || Volatile.Read(ref _scans) > 1, Limit), _output.ToString());
+            Assert.Equal(1, Volatile.Read(ref _scans));
+
+            await Task.Delay(TimeSpan.FromSeconds(1.2)); // the cooldown is over
+            File.AppendAllText(_log, "Got rewards\n");
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref _scans) == 2, Limit), _output.ToString());
+
+            await _stop.CancelAsync();
+            await run.WaitAsync(Limit);
+        }
+
         [Fact]
         public async Task Without_a_cooldown_every_trigger_scans()
         {
@@ -96,6 +132,7 @@ namespace WFInfo.Headless.Tests
 
             Directory.Delete(folder, recursive: true);
             _output.WaitFor("polling every 250 ms");
+            Assert.Contains("LOG-002 Ripple", _output.ToString());
 
             // The retry runs 10 s after the failure.
             Directory.CreateDirectory(folder);

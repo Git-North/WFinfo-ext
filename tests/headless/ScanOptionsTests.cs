@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using WFInfo.MacOS;
 using WFInfo.Scan;
+using WFInfo.Errors;
 using Xunit;
 
 namespace WFInfo.Headless.Tests
@@ -40,13 +41,12 @@ namespace WFInfo.Headless.Tests
         public void Every_value_flag_is_read()
         {
             ScanOptions options = Parse(
-                "--file", "shot.png", "--output", "DP-2", "--window", "4711", "--ocr", "tesseract",
+                "--file", "shot.png", "--output", "DP-2", "--ocr", "tesseract",
                 "--ttl", "1.5", "--log", "EE.log", "--wait", "2.5", "--cooldown", "0",
                 "--refresh", "--no-notify", "--json");
 
             Assert.Equal("shot.png", options.File);
             Assert.Equal("DP-2", options.Output);
-            Assert.Equal("4711", options.Window);
             Assert.Equal(1.5, options.TtlHours);
             Assert.Equal("EE.log", options.LogPath);
             Assert.Equal(2.5, options.WaitSeconds);
@@ -125,8 +125,24 @@ namespace WFInfo.Headless.Tests
         [MacFact]
         public void MacOS_refuses_a_Linux_region_instead_of_capturing_a_display()
         {
-            var error = Assert.Throws<ArgumentException>(() => Parse("--region", "10,44 1900x1026"));
+            var error = Assert.Throws<ScanFailure>(() => Parse("--region", "10,44 1900x1026"));
+            Assert.Equal("CAP-006", error.Code);
             Assert.Contains("--region is Linux-only", error.Message);
+        }
+
+        // --window is a macOS option; these two fail if Linux accepts it (and then
+        // fails in the middle of a scan) or macOS loses it. [Claude Sonnet 5.5, 2026-11-29]
+        [MacFact]
+        public void MacOS_reads_a_window_id()
+        {
+            Assert.Equal("4711", Parse("--window", "4711").Window);
+        }
+
+        [NotMacFact]
+        public void Linux_refuses_a_window_id_at_parse()
+        {
+            var error = Assert.Throws<ArgumentException>(() => Parse("--window", "4711"));
+            Assert.Contains("--window is a macOS window id", error.Message);
         }
 
         [Fact]
