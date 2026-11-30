@@ -634,6 +634,38 @@ export function remoteClient(
   return loopback ? null : host;
 }
 
+const LOCAL_NAMES = ["localhost", "127.0.0.1", "[::1]"];
+
+/**
+ * The Host a request asked for when it is not a name of this machine, else
+ * null. It stops DNS rebinding: a web page whose own name resolves to
+ * 127.0.0.1 posts as "same origin" from a loopback address, and only the Host
+ * header still shows its name. `ownNames` adds this machine's other names (LAN
+ * access on); `allowRemote` skips the check. X-Forwarded-Host is not trusted.
+ * [Claude Sonnet 5.5, 2026-11-30]
+ */
+export function foreignHost(
+  req: Request,
+  allowRemote: boolean,
+  ownNames: readonly string[] = [],
+): string | null {
+  if (allowRemote) return null;
+  const header = req.headers.get("host") ?? new URL(req.url).host;
+  let name: string;
+  try {
+    if (/[@/\\?#]/.test(header)) return header;
+    name = new URL(`http://${header}`).hostname;
+  } catch {
+    return header;
+  }
+  return LOCAL_NAMES.includes(name) || ownNames.includes(name) ? null : header;
+}
+
+/** The refusal text for a foreignHost() answer. */
+export function foreignHostText(host: string): string {
+  return `This request asked for the host "${host}", which is not a name of this machine. Open the dashboard as http://localhost, or set WFINFO_SCAN_REMOTE=1 to accept other names.`;
+}
+
 /** What a client on another host gets instead of this host's lists. */
 export function withheldTargets(client: string): ScanTargets {
   return {

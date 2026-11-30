@@ -200,7 +200,10 @@
           return;
         }
         setStatus(
-          data.error || data.message || "Scan failed (HTTP " + resp.status +
+          (data.error && data.code
+            ? data.code + ": " + data.error
+            : data.error) ||
+            data.message || "Scan failed (HTTP " + resp.status +
               ")",
           "error",
         );

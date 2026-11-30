@@ -9,6 +9,7 @@
  *   /api/scan/events — server-sent events: the overlay body on every change
  *                  of scans/latest.json
  *   POST /scan/run — start a scan and answer with the outcome
+ *   POST /settings — change a WFInfo-ext switch (wfinfo-ext-settings.json)
  *   /wfmarket   — cached prime-part prices, with live 90-day statistics per item
  *
  * Environment:
@@ -24,8 +25,9 @@
  *                        <checkout>#scan -- --no-notify; on macOS dotnet runs
  *                        the headless runner, prebuilt DLL else dotnet run)
  *   WFINFO_SCAN_ROOT     checkout the default command builds the runner from
- *   WFINFO_SCAN_REMOTE   set to 1 to accept scan requests from another host
- *                        and to show it the display and window lists
+ *   WFINFO_SCAN_REMOTE   set to 1 to accept scan requests and settings
+ *                        changes from another host, and to show it the
+ *                        display and window lists
  *   WFINFO_MAC_HELPER    macOS: wfinfo-mac path for the display/window lists
  *                        (default <checkout>/headless/bin/Debug/net9.0/wfinfo-mac)
  *
@@ -48,7 +50,7 @@ import {
   slugForName,
 } from "./lib/items.ts";
 import { extractRewardEvents, type RewardLogEvent } from "./lib/recent.ts";
-import { logEventsResponse } from "./lib/logwatch.ts";
+import { dashboardSources, logEventsResponse } from "./lib/logwatch.ts";
 import { govukAsset, warmGovuk } from "./lib/govuk.ts";
 import { fetchItemStats, type LiveStats } from "./lib/wfm.ts";
 import {
@@ -77,11 +79,16 @@ import {
   overlayPageHtml,
   type OverlayState,
 } from "./lib/overlay.ts";
-import { Scanner } from "./lib/scanner.ts";
+import { failureCode, Scanner } from "./lib/scanner.ts";
+import { listenAddresses, ownHostNames, serveOn } from "./lib/listen.ts";
+import { dashboardFailure } from "./lib/errors.ts";
 import { defaultScanCommand, macHelperPath } from "./lib/platform.ts";
+import { apiSettings, readSettings, settingsRoute } from "./lib/settings.ts";
 import {
   denoRunner,
   discoverTargets,
+  foreignHost,
+  foreignHostText,
   remoteClient,
   resolveCapture,
   type ScanTargets,
@@ -140,6 +147,8 @@ function isFile(path: string): boolean {
 }
 
 const scanner = new Scanner({ command: scanCommand });
+/** With LAN access on, this machine's other names pass the Host check. */
+let ownNames: string[] = [];
 const SCAN_REMOTE = ["1", "true", "yes"].includes(
   (Deno.env.get("WFINFO_SCAN_REMOTE") ?? "").trim().toLowerCase(),
 );
@@ -456,8 +465,8 @@ function scanState(): ScanPageState {
   };
 }
 
-/** Map the parsed record onto the view model the /scan page renders. */
-function toScanView(scan: ScanResult, screenshot: boolean): ScanView {
+/** Map the parsed record onto the view model the /scan page renders (exported for tests). */
+export function toScanView(scan: ScanResult, screenshot: boolean): ScanView {
   const best = resolveBest(scan);
   const bestAt = best === null ? -1 : scan.choices.indexOf(best);
   const choices: ScanChoiceView[] = scan.choices.map((c, i) => ({
@@ -481,6 +490,12 @@ function toScanView(scan: ScanResult, screenshot: boolean): ScanView {
     best: bestAt >= 0 ? choices[bestAt] : null,
     priceCache: scan.priceCache,
     error: scan.error,
+    errorCode: scan.errorCode,
+    errorName: scan.errorName,
+    crashReport: scan.crashReport,
+    stage: scan.stage,
+    notice: scan.notice,
+    stale: scan.stale,
   };
 }
 
@@ -682,11 +697,12 @@ function apiScanEvents(req: Request): Response {
 
 /** The scan page's display/window lists; `?refresh=1` skips the short memo. */
 async function apiScanTargets(
+  req: Request,
   url: URL,
   info?: Deno.ServeHandlerInfo,
 ): Promise<Response> {
   const refresh = url.searchParams.get("refresh") === "1";
-  return json(toOptions(await clientTargets(info, refresh)));
+  return json(toOptions(await clientTargets(req, info, refresh)));
 }
 
 /**
@@ -694,10 +710,12 @@ async function apiScanTargets(
  * gets them, unless WFINFO_SCAN_REMOTE is set. Another host gets a note.
  */
 async function clientTargets(
+  req: Request,
   info?: Deno.ServeHandlerInfo,
   force = false,
 ): Promise<ScanTargets> {
-  const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE);
+  const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE) ??
+    foreignHost(req, SCAN_REMOTE, ownNames);
   return remote === null
     ? await captureTargets(force)
     : withheldTargets(remote);
@@ -730,26 +748,30 @@ async function scanRun(
       originHost = null;
     }
     if (originHost === null || originHost !== req.headers.get("host")) {
-      return json(
-        { error: "This request did not come from the dashboard page." },
-        403,
-      );
+      return refused(403, "This request did not come from the dashboard page.");
     }
   }
 
+  const host = foreignHost(req, SCAN_REMOTE, ownNames);
+  if (host !== null) {
+    return refused(403, foreignHostText(host));
+  }
   const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE);
   if (remote !== null) {
-    return json({
-      error:
-        `A scan captures the screen of the machine that hosts the dashboard, and ${remote} is another host. Set WFINFO_SCAN_REMOTE=1 to accept scan requests from other hosts.`,
-    }, 403);
+    return refused(
+      403,
+      `A scan captures the screen of the machine that hosts the dashboard, and ${remote} is another host. Set WFINFO_SCAN_REMOTE=1 to accept scan requests from other hosts.`,
+    );
   }
 
   // Claim the slot before the first await: reading the form and the target
   // list takes time, and two requests that overlap there must not both start a
   // scan. The reservation is released when the run (or the failure) is done.
   if (scanner.busy || scanStarting) {
-    return json({ error: "A scan is already running." }, 409);
+    return json(
+      { error: "A scan is already running.", code: "SCN-002" },
+      409,
+    );
   }
   scanStarting = true;
 
@@ -765,8 +787,8 @@ async function scanRun(
     );
     if (!choice.ok) {
       const message = `${choice.error} Scan not started.`;
-      if (!wantsJson(req)) return html(errorPageHtml(message));
-      return json({ error: message }, 400);
+      if (!wantsJson(req)) return html(errorPageHtml(message, "HTTP-400"));
+      return refused(400, message);
     }
 
     const outcome = await scanner.run(choice.capture.args);
@@ -780,6 +802,14 @@ async function scanRun(
       : outcome.status === "failed"
       ? `The scan command failed (exit code ${outcome.exitCode}).`
       : "The scan command could not be started.";
+    const code = outcome.status === "timeout"
+      ? "SCN-003"
+      : outcome.status === "ok"
+      ? undefined
+      : outcome.status === "failed"
+      // The runner printed its own code; DSH-002 when it printed none.
+      ? failureCode(outcome.output) ?? "DSH-002"
+      : "DSH-001";
 
     // The page script asks for JSON and refreshes the body itself; a plain
     // form post (no script) gets a redirect back to the page, or the failure
@@ -787,16 +817,20 @@ async function scanRun(
     if (!wantsJson(req)) {
       return outcome.status === "ok"
         ? redirect("/scan")
-        : html(errorPageHtml(`${message} ${outcome.output}`));
+        : html(errorPageHtml(`${message} ${outcome.output}`, code));
     }
     return json(
-      { ...outcome, ok: outcome.status === "ok", message },
+      { ...outcome, ok: outcome.status === "ok", message, code },
       outcome.status === "ok" ? 200 : 502,
     );
   } finally {
     scanStarting = false;
   }
 }
+
+/** A refused request: the status stays, the answer names HTTP-<status>. [Claude Sonnet 5.5, 2026-11-30] */
+const refused = (status: 400 | 403, message: string): Response =>
+  json({ code: `HTTP-${status}`, error: message }, status);
 
 const wantsJson = (req: Request): boolean =>
   (req.headers.get("accept") ?? "").includes("application/json");
@@ -882,6 +916,15 @@ async function handler(
 
   try {
     if (path === "/scan/run") return await scanRun(req, info);
+    if (path === "/settings") {
+      return await settingsRoute(req, {
+        appDir: APP_DIR,
+        remoteAddr: info?.remoteAddr,
+        allowRemote: SCAN_REMOTE,
+        ownNames,
+        errorPage: errorPageHtml,
+      });
+    }
 
     if (req.method !== "GET") {
       return new Response("method not allowed", { status: 405 });
@@ -895,7 +938,11 @@ async function handler(
 
     if (path === "/scan") {
       return html(
-        scanPageHtml(scanState(), toOptions(await clientTargets(info))),
+        scanPageHtml(
+          scanState(),
+          toOptions(await clientTargets(req, info)),
+          await readSettings(APP_DIR),
+        ),
       );
     }
 
@@ -936,16 +983,16 @@ async function handler(
 
     if (path === "/api/logs") return apiLogs();
     if (path === "/api/logs/events") {
-      return logEventsResponse(req, {
-        "debug.log": { path: DEBUG_LOG, kind: "file" },
-        ocr_runs: { path: RUNS_DIR, kind: "dir" },
-      });
+      return logEventsResponse(req, dashboardSources(APP_DIR));
     }
     if (path === "/api/reward-events") return apiRewardEvents();
     if (path === "/api/ocr-runs") return apiOcrRuns();
     if (path === "/api/scan") return apiScan(url);
     if (path === "/api/scan/events") return apiScanEvents(req);
-    if (path === "/api/scan/targets") return await apiScanTargets(url, info);
+    if (path === "/api/scan/targets") {
+      return await apiScanTargets(req, url, info);
+    }
+    if (path === "/api/settings") return await apiSettings(APP_DIR);
 
     if (path.startsWith("/govuk/")) {
       const asset = await govukAsset(path);
@@ -966,10 +1013,24 @@ async function handler(
 
     return html(notFoundPageHtml());
   } catch (err) {
-    console.error(
-      `request failed: ${path} — ${err instanceof Error ? err.message : err}`,
+    const failure = dashboardFailure(err);
+    // The stack goes to the console, with the home folder as "~".
+    // [Claude Sonnet 5.5, 2026-11-30]
+    const detail = String(
+      err instanceof Error ? err.stack ?? err.message : err,
     );
-    return html(errorPageHtml("The server could not complete the request."));
+    const home = Deno.env.get("HOME");
+    console.error(
+      `request failed: ${path} — ${failure.code}: ${
+        home ? detail.replaceAll(home, "~") : detail
+      }`,
+    );
+    return html(
+      errorPageHtml(
+        `The server could not complete the request (${failure.code}).`,
+        failure,
+      ),
+    );
   }
 }
 
@@ -998,7 +1059,14 @@ if (import.meta.main) {
     // A bind failure (the port belongs to another process) is thrown here, so
     // this is where the operator gets told which port is taken. Deno prints
     // its own "Listening on …" line after a successful bind.
-    Deno.serve({ port: PORT }, handler);
+    const { lanAccess } = (await readSettings(APP_DIR)).settings;
+    if (lanAccess) {
+      ownNames = ownHostNames();
+      console.log(
+        "  LAN access is ON: other devices on the local network can open these pages (switch it off on the Scan page, then restart)",
+      );
+    }
+    serveOn(PORT, listenAddresses(lanAccess), handler);
   } catch (err) {
     if (err instanceof Deno.errors.AddrInUse) {
       console.error(`error: port ${PORT} is already in use`);

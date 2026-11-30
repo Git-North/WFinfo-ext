@@ -1,8 +1,11 @@
 using System;
+using System.Linq;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using WFInfo.Errors;
 
 namespace WFInfo.Scan
 {
@@ -34,6 +37,9 @@ namespace WFInfo.Scan
         /// <summary>EE.log poll interval. The reward window is ~20 s; this is prompt.</summary>
         private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
+        /// <summary>Catalog code of the fallback to polling.</summary>
+        private const string EventsLostCode = "LOG-002";
+
         /// <summary>Backup poll while file events drive the tail (missed events, rotation).</summary>
         private static readonly TimeSpan BackupPollInterval = TimeSpan.FromSeconds(3);
 
@@ -44,9 +50,35 @@ namespace WFInfo.Scan
         private readonly ScanOptions _options;
         private readonly Func<Task<int>> _scan;
         private readonly TextWriter _out;
+        private readonly Action _screenEnded;
 
-        public ScanWatcher(string logPath, ScanOptions options, Func<Task<int>> scan, TextWriter output)
+        // Phrases read and not yet handled, in log order.
+        private readonly Queue<string> _pending = new Queue<string>();
+        private LogTail _tail;
+
+        // Only trigger phrases come back: the rest of EE.log stays inside LogTail.
+        private void ReadPending()
         {
+            foreach (string phrase in _tail.ReadNewMatches(EeLog.MatchWatchLine)) _pending.Enqueue(phrase);
+        }
+
+        /// <summary>
+        /// Whether the log shows a screen end that is not handled yet. The running
+        /// scan asks this, because the loop does not read while it waits for the
+        /// scan; the phrases stay queued for the loop. Call it only from that scan.
+        /// [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        public bool ScreenEndSeen()
+        {
+            ReadPending();
+            return _pending.Any(phrase => EeLog.MatchRewardEnd(phrase) != null);
+        }
+
+        /// <param name="screenEnded">Called when EE.log shows the reward screen ended; may be null.</param>
+        public ScanWatcher(string logPath, ScanOptions options, Func<Task<int>> scan, TextWriter output,
+            Action screenEnded = null)
+        {
+            _screenEnded = screenEnded;
             _logPath = logPath;
             _options = options;
             _scan = scan;
@@ -59,8 +91,8 @@ namespace WFInfo.Scan
         /// </summary>
         public async Task<int> RunAsync(CancellationToken cancellation)
         {
-            var tail = new LogTail(_logPath);
-            DateTime lastScanUtc = DateTime.MinValue;
+            _tail = new LogTail(_logPath);
+            DateTime lastScanEndUtc = DateTime.MinValue;
             int lastExit = 0;
 
             _out.WriteLine($"Watching {_logPath}");
@@ -75,10 +107,17 @@ namespace WFInfo.Scan
             {
                 while (!cancellation.IsCancellationRequested)
                 {
-                    // Only trigger phrases come back: the rest of EE.log stays inside LogTail.
-                    foreach (string trigger in tail.ReadNewMatches(EeLog.MatchTrigger))
+                    ReadPending();
+                    while (_pending.Count > 0)
                     {
-                        TimeSpan sinceLast = DateTime.UtcNow - lastScanUtc;
+                        string trigger = _pending.Dequeue();
+                        if (EeLog.MatchRewardEnd(trigger) != null)
+                        {
+                            _screenEnded?.Invoke();
+                            continue;
+                        }
+
+                        TimeSpan sinceLast = DateTime.UtcNow - lastScanEndUtc;
                         if (sinceLast.TotalSeconds < _options.CooldownSeconds)
                         {
                             _out.WriteLine($"  trigger ignored (cooldown): \"{trigger}\"");
@@ -86,8 +125,10 @@ namespace WFInfo.Scan
                         }
 
                         _out.WriteLine($"  reward screen detected: \"{trigger}\"");
-                        lastScanUtc = DateTime.UtcNow;
                         lastExit = await _scan().ConfigureAwait(false);
+                        // The cooldown counts from the end: a second line of this screen is only
+                        // handled after the scan, which can be longer than the cooldown. [Claude Sonnet 5.5, 2026-11-30]
+                        lastScanEndUtc = DateTime.UtcNow;
 
                         if (_options.Once) return lastExit;
                     }
@@ -96,7 +137,7 @@ namespace WFInfo.Scan
                     if (failure != null)
                     {
                         _out.WriteLine(
-                            $"  file events stopped ({failure}); " +
+                            $"  {ErrorCatalog.Get(EventsLostCode)}: file events stopped ({failure}); " +
                             $"polling every {PollInterval.TotalMilliseconds:0} ms, " +
                             $"retrying the watcher every {WatcherRetryInterval.TotalSeconds:0} s");
                         events.Dispose();
@@ -192,7 +233,7 @@ namespace WFInfo.Scan
                 {
                     if (!quiet)
                         output.WriteLine(
-                            $"  file events unavailable ({error.Message}); " +
+                            $"  {ErrorCatalog.Get(EventsLostCode)}: file events unavailable ({error.Message}); " +
                             $"polling every {PollInterval.TotalMilliseconds:0} ms");
                     return null;
                 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using WFInfo.Errors;
 
 namespace WFInfo.Scan
 {
@@ -85,6 +86,13 @@ namespace WFInfo.Scan
         /// </summary>
         public bool Once { get; private set; }
 
+        /// <summary>
+        /// macOS Vision scan: run the automatic scan's two passes (fast, then
+        /// deep on the same capture) for a manual scan too. `--watch` always
+        /// does. Works with `--file`, so the flow can be tested without a game.
+        /// </summary>
+        public bool TwoPass { get; private set; }
+
         /// <summary>Explicit EE.log path; null auto-detects the Proton prefix.</summary>
         public string LogPath { get; private set; }
 
@@ -165,6 +173,9 @@ namespace WFInfo.Scan
                     case "--once":
                         options.Once = true;
                         break;
+                    case "--two-pass":
+                        options.TwoPass = true;
+                        break;
                     case "--ui-scale":
                         string scale = RequireValue(args, ref i, arg).Trim().ToLowerInvariant();
                         if (scale == "auto" || scale == "unknown")
@@ -208,7 +219,11 @@ namespace WFInfo.Scan
                 throw new ArgumentException("--watch reads the live screen; --file cannot be combined with it");
             // macOS captures a window by id, not by a layout region (ScreenCaptureKit).
             if (OperatingSystem.IsMacOS() && options.Region != null)
-                throw new ArgumentException("--region is Linux-only; on macOS use --window <id> or --output <display id>");
+                throw new ScanFailure("CAP-006", "--region is Linux-only; on macOS use --window <id> or --output <display id>");
+            // Checked here, with the other options: inside a scan it would only be
+            // one failed record per trigger. [Claude Sonnet 5.5, 2026-11-29]
+            if (!OperatingSystem.IsMacOS() && options.Window != null)
+                throw new ArgumentException("--window is a macOS window id; on Linux use --region \"X,Y WxH\"");
 
             return options;
         }

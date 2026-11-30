@@ -46,8 +46,9 @@ export function resolveAppDir(
   return `${configRoot}/WFInfo`;
 }
 
+// Group 2 is the date separator: "/" or "." (the same one twice).
 const TS_RE =
-  /^\[(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})(?:\s*(AM|PM))?\]\s*(.*)$/i;
+  /^\[(\d{1,2})([/.])(\d{1,2})\2(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})(?:\s*(AM|PM))?\]\s*(.*)$/i;
 
 function buildCandidate(
   y: number,
@@ -71,9 +72,10 @@ function buildCandidate(
 
 /**
  * Parse the timestamp prefix of a .NET "general date/time" log line. .NET
- * renders it with the machine culture, so it may be dd/MM/yyyy or MM/dd/yyyy
- * (and either 12h or 24h). When the day and month are both <= 12, pick the
- * interpretation closest to `anchorMs` (usually the log file's mtime).
+ * renders it with the machine culture, so it may be dd/MM/yyyy, MM/dd/yyyy or
+ * dd.MM.yyyy (and either 12h or 24h). When a slash date's day and month are
+ * both <= 12, pick the interpretation closest to `anchorMs` (usually the log
+ * file's mtime). Dotted dates are always day first.
  */
 export function parseLogTimestamp(
   text: string,
@@ -81,7 +83,7 @@ export function parseLogTimestamp(
 ): { ts: number | null; rest: string } {
   const m = TS_RE.exec(text);
   if (!m) return { ts: null, rest: text };
-  const [, dRaw, moRaw, yRaw, hRaw, miRaw, sRaw, ampm] = m;
+  const [, dRaw, separator, moRaw, yRaw, hRaw, miRaw, sRaw, ampm] = m;
   const d = Number(dRaw);
   const mo = Number(moRaw);
   const y = Number(yRaw);
@@ -90,12 +92,14 @@ export function parseLogTimestamp(
   if (/am/i.test(ampm ?? "") && h === 12) h = 0;
   const cands: number[] = [];
   const a = buildCandidate(y, mo, d, h, Number(miRaw), Number(sRaw));
-  const b = buildCandidate(y, d, mo, h, Number(miRaw), Number(sRaw));
+  const b = separator === "/"
+    ? buildCandidate(y, d, mo, h, Number(miRaw), Number(sRaw))
+    : null;
   if (a !== null) cands.push(a);
   if (b !== null && b !== a) cands.push(b);
-  if (cands.length === 0) return { ts: null, rest: m[8] ?? "" };
+  if (cands.length === 0) return { ts: null, rest: m[9] ?? "" };
   cands.sort((x, y2) => Math.abs(x - anchorMs) - Math.abs(y2 - anchorMs));
-  return { ts: cands[0], rest: m[8] ?? "" };
+  return { ts: cands[0], rest: m[9] ?? "" };
 }
 
 /** Split log text into entries in file order, tolerating a trailing partial line. */

@@ -5,8 +5,10 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
+using WFInfo.Errors;
 using WFInfo.MacOS;
 using WFInfo.Services.WindowInfo;
 using WFInfo.Settings;
@@ -25,9 +27,6 @@ namespace WFInfo.Scan
         /// <summary>A reward screen parses at least two parts; stop hunting other outputs then.</summary>
         private const int PartsGoodEnough = 2;
 
-        /// <summary>Run files kept next to latest.json (mirrors the OCR-suite retention).</summary>
-        private const int RetentionFiles = 60;
-
         /// <summary>Pause between captures while a triggered scan waits for the panel.</summary>
         private const int CaptureRetryIntervalMs = 400;
 
@@ -37,12 +36,52 @@ namespace WFInfo.Scan
         private readonly PriceCache _cache;
         private readonly ApplicationSettings _settings;
         private readonly VisionRewardScan _visionLayout;
+        private readonly ScanPublisher _publisher = new ScanPublisher(ScanPaths.ScansDir);
         private int _captureCount;
 
         /// <param name="visionLayout">
         /// macOS Vision layout scan (no System.Drawing); null runs WFInfo's own
         /// extraction with Tesseract (Linux, or `--ocr tesseract`).
         /// </param>
+        /// <summary>Pins the overlay for new watch records; null (the default) sends nothing.</summary>
+        public OverlayAutoPin AutoPin { get; set; }
+
+        /// <summary>
+        /// Records an overlay call that failed. It never fails a scan: it goes to
+        /// the log and, for a pin, as a notice on the record that asked for it.
+        /// </summary>
+        public void ReportOverlayFailure(string command, OverlayPinResult result, ScanResult record)
+        {
+            ErrorInfo info = ErrorCatalog.Get(result.ErrorCode);
+            string head = $"Overlay {command} failed: {result.ErrorCode} {result.ErrorName}";
+            Console.Error.WriteLine("WARNING: " + head + (info == null ? string.Empty : $" — {info.Title}. {info.Action}"));
+            // A GEN- code is not in the catalog and has a crash report, from the
+            // exception when there is one, else from what the library reported.
+            // The notice goes out also when no report can be written.
+            // [Claude Sonnet 5.5, 2026-11-30]
+            if (result.ErrorCode != null && result.ErrorCode.StartsWith("GEN-", StringComparison.Ordinal))
+            {
+                Exception cause = result.Cause ??
+                    new ScanFailure(result.ErrorCode, result.Message) { ReportedName = result.ErrorName };
+                string report = CrashReport.Write(cause, "overlay", ErrorCatalog.ForException(cause));
+                if (report != null)
+                {
+                    Console.Error.WriteLine($"WARNING: {head}; crash report: {report}");
+                    head += "; crash report: " + report;
+                }
+            }
+            Main.AddLog(head);
+            if (record == null) return;
+            try
+            {
+                _publisher.AddNotice(record.ScanId, head);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Main.AddLog("Could not add the overlay notice: " + ex.Message);
+            }
+        }
+
         public ScanRunner(ScanOptions options, IWindowInfoService window, MarketSheet sheet, PriceCache cache, ApplicationSettings settings,
             VisionRewardScan visionLayout)
         {
@@ -54,20 +93,121 @@ namespace WFInfo.Scan
             _visionLayout = visionLayout;
         }
 
-        /// <summary>Runs the scan; returns 0 when a record was produced, 1 when capture/OCR failed.</summary>
-        public async Task<int> RunAsync()
+        /// <summary>
+        /// A manual scan (CLI, hotkey, dashboard): one accurate pass (Stage
+        /// "single"), or the fast and deep passes with `--two-pass`. Returns 0
+        /// when a record was produced, 1 when capture/OCR failed.
+        /// </summary>
+        public Task<int> RunAsync() =>
+            RunScanAsync(TriggerManual, twoPass: _options.TwoPass, notify: _options.Notify);
+
+        /// <summary>
+        /// An automatic scan (the EE.log trigger): on macOS a fast pass, then
+        /// always a deep pass on the same capture. WFInfo-ext's settings are
+        /// read at each trigger: they decide whether the scan posts a desktop
+        /// notification (default off; `--no-notify` still wins).
+        /// </summary>
+        public Task<int> RunWatchAsync()
+        {
+            ExtSettings settings = ExtSettings.Load();
+            // A broken file turns the pin and notifications off, so every record
+            // of this scan says so. [Claude Sonnet 5.5, 2026-11-29]
+            string warning = null;
+            if (settings.WarningCode != null)
+            {
+                ErrorInfo info = ErrorCatalog.Get(settings.WarningCode);
+                warning = $"{info.Code} {info.Name}: the settings file is unreadable, so notifications and the overlay pin are off";
+            }
+            return RunScanAsync(TriggerWatch, twoPass: true, notify: _options.Notify && settings.Notifications, warning);
+        }
+
+        /// <summary>Record field Trigger of an EE.log-triggered scan.</summary>
+        public const string TriggerWatch = "watch";
+
+        /// <summary>Record field Trigger of a CLI, hotkey or dashboard scan.</summary>
+        public const string TriggerManual = "manual";
+
+        /// <summary>Record field Stage values.</summary>
+        public const string StageFast = "fast";
+        public const string StageDeep = "deep";
+        public const string StageSingle = "single";
+
+        private async Task<int> RunScanAsync(string trigger, bool twoPass, bool notify, string warning = null)
         {
             DateTime startedUtc = DateTime.UtcNow;
             var watch = Stopwatch.StartNew();
-            var result = new ScanResult
+            string scanId = startedUtc.ToString("yyyyMMdd_HHmmssfff", CultureInfo.InvariantCulture) + "-" +
+                Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+            // The fast and deep passes are a macOS Vision feature; WFInfo's own
+            // extraction (Linux, `--ocr tesseract`) reads once.
+            twoPass = twoPass && _visionLayout != null;
+            ScanResult NewRecord(string stage) => new ScanResult
             {
                 Version = 1,
                 StartedAt = ScanPaths.Iso(startedUtc),
                 CaptureSource = _options.File != null ? "file" : ScreenCapture.SourceName,
                 OcrEngine = _visionLayout != null ? "vision-layout" : "tesseract",
+                ScanId = scanId,
+                Stage = stage,
+                Trigger = trigger,
             };
 
+            try
+            {
+                Directory.CreateDirectory(ScanPaths.ScansDir);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // ErrorConsole redacts the folder and the message. [Claude Sonnet 5.5, 2026-11-30]
+                ErrorConsole.Print(ScansFolderCode, $"cannot create {ScanPaths.ScansDir}: {ex.Message}");
+                return 1;
+            }
+
+            _publisher.DeleteStalePending();
+            // A request that an earlier scan stopped waiting for may have failed
+            // since; that code is not this scan's. [Claude Sonnet 5.5, 2026-11-30]
+            _cache.TakeFailureCode();
+            // Why through the publisher, not record.Notice: later paths overwrite
+            // that field, the publisher adds its notices to every record of the
+            // scan. [Claude Sonnet 5.5, 2026-11-29]
+            if (warning != null)
+            {
+                try
+                {
+                    _publisher.AddNotice(scanId, warning);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    Main.AddLog("Could not add the settings notice: " + ex.Message);
+                }
+            }
+
+            try
+            {
+                if (_visionLayout == null) return await RunWfInfoExtractionAsync(NewRecord(StageSingle), startedUtc, watch, notify).ConfigureAwait(false);
+                if (!twoPass) return await RunVisionSingleAsync(NewRecord(StageSingle), startedUtc, watch, notify).ConfigureAwait(false);
+                return await RunVisionPassesAsync(NewRecord, startedUtc, watch, notify).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // Any unexpected failure leaves a record with a code (a generated
+                // one, with a crash report), so a watch goes on. Why no exception
+                // type is let through: bad options are all refused by
+                // ScanOptions.Parse, before a runner exists. [Claude Sonnet 5.5, 2026-11-29]
+                ScanResult failed = NewRecord(twoPass ? StageDeep : StageSingle);
+                SetError(failed, ex.Message, null, ex);
+                return Complete(failed, watch, notify);
+            }
+        }
+
+        /// <summary>
+        /// WFInfo's own extraction (Linux, or `--ocr tesseract`): theme probe,
+        /// part boxes and Tesseract on each candidate, with the re-capture loop.
+        /// </summary>
+        private async Task<int> RunWfInfoExtractionAsync(ScanResult result, DateTime startedUtc, Stopwatch watch, bool notify)
+        {
             string lastError = null;
+            string lastErrorCode = null;
             Bitmap acceptedImage = null;
             string acceptedPath = null;
             byte[] acceptedPng = null;
@@ -76,20 +216,7 @@ namespace WFInfo.Scan
             var acceptedParts = new List<string>();
             string acceptedTheme = null;
             double acceptedThemeWeight = 0;
-
-            try
-            {
-                Directory.CreateDirectory(ScanPaths.ScansDir);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"Cannot create {ScanPaths.ScansDir}: {ex.Message}");
-                return 1;
-            }
-
-            DeleteStalePending();
-
-            if (_visionLayout != null) return await RunVisionLayoutAsync(result, startedUtc, watch).ConfigureAwait(false);
+            Exception acceptedFailure = null;
 
             // The game announces a reward screen before the panel is on screen
             // (the EE.log watcher keys on the announcement), so a triggered scan
@@ -107,6 +234,7 @@ namespace WFInfo.Scan
                         if (png == null)
                         {
                             lastError = captureError;
+                            lastErrorCode = CaptureFailedCode;
                             continue;
                         }
                     }
@@ -115,6 +243,7 @@ namespace WFInfo.Scan
                         if (!ScreenCapture.Capture(candidate.Output, candidate.Region, candidate.Path, out string captureError))
                         {
                             lastError = captureError;
+                            lastErrorCode = CaptureFailedCode;
                             continue;
                         }
                     }
@@ -126,11 +255,12 @@ namespace WFInfo.Scan
                     if (bitmap == null)
                     {
                         lastError = loadError;
+                        lastErrorCode = ScreenshotUnreadableCode;
                         if (candidate.Kind == "capture") TryDelete(candidate.Path);
                         continue;
                     }
 
-                    List<string> parts = RecognizeParts(bitmap, out string themeUsed, out double themeWeight);
+                    List<string> parts = RecognizeParts(bitmap, out string themeUsed, out double themeWeight, out Exception ocrFailure);
                     if (acceptedImage == null || parts.Count > acceptedParts.Count)
                     {
                         acceptedImage?.Dispose();
@@ -146,6 +276,7 @@ namespace WFInfo.Scan
                         acceptedParts = parts;
                         acceptedTheme = themeUsed;
                         acceptedThemeWeight = themeWeight;
+                        acceptedFailure = ocrFailure;
                     }
                     else
                     {
@@ -164,7 +295,7 @@ namespace WFInfo.Scan
 
             if (acceptedImage == null)
             {
-                result.Error = lastError ?? "no screenshot could be captured or read";
+                SetError(result, lastError ?? "no screenshot could be captured or read", lastErrorCode ?? CaptureFailedCode, null);
             }
             else
             {
@@ -179,91 +310,331 @@ namespace WFInfo.Scan
                     ? StorePng(acceptedPng)
                     : StoreScreenshot(acceptedPath) ?? acceptedPath;
                 await PriceAsync(result, acceptedParts).ConfigureAwait(false);
+                // A SYS- code for a missing library, else a GEN- code with a
+                // report. Not OCR-001: that code means Apple Vision.
+                // [Claude Sonnet 5.5, 2026-11-30]
+                if (acceptedParts.Count == 0 && acceptedFailure != null)
+                {
+                    Exception cause = acceptedFailure.GetBaseException();
+                    SetError(result, cause.Message, null, cause);
+                }
 
                 acceptedImage.Dispose();
                 if (acceptedIsTemporary) TryDelete(acceptedPath);
             }
 
             CleanTempDirectory();
-            return Complete(result, watch);
+            return Complete(result, watch, notify);
         }
 
         /// <summary>
-        /// macOS scan without System.Drawing: each candidate (a file, a window,
-        /// or every display, main first) is one `wfinfo-mac rewards` call that
-        /// captures, crops the name rows and reads them with Vision; the layout
-        /// and WFInfo's name matching run on text and boxes only. The helper
-        /// writes each capture to the scans dir; the accepted one becomes
-        /// scans/last.png, the others are deleted. No temporary files.
+        /// One Vision pass over the candidates, with the re-capture loop: each
+        /// candidate (a file, a window, or every display, main first) is read
+        /// once through <paramref name="read"/>, which may call the helper more
+        /// than once. [Claude Sonnet 5.5, 2026-11-29] The attempt with the
+        /// most parts wins; while nothing is found, the newest capture of the
+        /// first candidate that worked wins (the panel may appear late). Only
+        /// the winner keeps its capture; every other capture is deleted.
         /// </summary>
-        private async Task<int> RunVisionLayoutAsync(ScanResult result, DateTime startedUtc, Stopwatch watch)
+        private async Task<Selection> SelectAsync(DateTime deadline, Func<CaptureCandidate, string, VisionRewardScan.Attempt> read)
         {
-            string lastError = null;
-            VisionRewardScan.Attempt accepted = null;
-            string acceptedTarget = null;
-            string acceptedFile = null;
-
-            DateTime attemptDeadline = startedUtc.AddSeconds(_options.WaitSeconds);
+            var selection = new Selection();
+            int acceptedIndex = -1;
             while (true)
             {
-                foreach (CaptureCandidate candidate in BuildCandidates())
+                List<CaptureCandidate> candidates = BuildCandidates();
+                for (int index = 0; index < candidates.Count; index++)
                 {
+                    CaptureCandidate candidate = candidates[index];
                     string file = candidate.Kind == "file" ? candidate.Path : null;
 
-                    // Run deletes the capture of a failed or losing pass itself.
-                    VisionRewardScan.Attempt attempt = _visionLayout.Run(candidate.Output, candidate.Window, file, NextCapturePath);
+                    // The read deletes the capture of a failed or losing pass itself.
+                    VisionRewardScan.Attempt attempt = read(candidate, file);
                     if (attempt.Error != null)
                     {
-                        lastError = attempt.Error;
+                        // A read that failed after its capture (the layout step) still has the PNG.
+                        // Why delete here: nothing else knows its path. [Claude Sonnet 5.5, 2026-11-29]
+                        TryDelete(attempt.SavedPng);
+                        selection.LastFailed = attempt;
                         continue;
                     }
 
-                    if (accepted == null || attempt.Parts.Count > accepted.Parts.Count)
+                    VisionRewardScan.Attempt accepted = selection.Accepted;
+                    bool better = accepted == null
+                        || attempt.Parts.Count > accepted.Parts.Count
+                        || (attempt.Parts.Count == 0 && accepted.Parts.Count == 0 && index == acceptedIndex);
+                    if (better)
                     {
                         if (accepted?.SavedPng != null) TryDelete(accepted.SavedPng);
-                        accepted = attempt;
-                        acceptedTarget = file ?? candidate.Label;
-                        acceptedFile = file;
+                        selection.Accepted = attempt;
+                        selection.Target = file ?? candidate.Label;
+                        selection.File = file;
+                        selection.Candidate = candidate;
+                        acceptedIndex = index;
                     }
                     else
                     {
                         TryDelete(attempt.SavedPng);
                     }
 
-                    if (accepted.Parts.Count >= PartsGoodEnough) break;
+                    if (selection.Accepted.Parts.Count >= PartsGoodEnough) break;
                 }
 
-                if (accepted != null && accepted.Parts.Count > 0) break;
-                if (DateTime.UtcNow >= attemptDeadline) break;
+                if (selection.Accepted != null && selection.Accepted.Parts.Count > 0) break;
+                if (DateTime.UtcNow >= deadline) break;
 
                 await Task.Delay(CaptureRetryIntervalMs).ConfigureAwait(false);
             }
+            return selection;
+        }
 
-            if (accepted == null)
+        /// <summary>
+        /// macOS manual scan without System.Drawing: one accurate pass (tiles,
+        /// and the unknown-scale second pass), as before the two-pass flow.
+        /// The helper writes each capture to the scans dir; the accepted one
+        /// becomes scans/last.png, the others are deleted. No temporary files.
+        /// </summary>
+        private async Task<int> RunVisionSingleAsync(ScanResult result, DateTime startedUtc, Stopwatch watch, bool notify)
+        {
+            Selection selection = await SelectAsync(
+                startedUtc.AddSeconds(_options.WaitSeconds),
+                (candidate, file) => _visionLayout.Run(candidate.Output, candidate.Window, file, NextCapturePath)).ConfigureAwait(false);
+
+            if (selection.Accepted == null)
             {
-                result.Error = lastError ?? "no screenshot could be captured or read";
+                SetError(result, selection.LastFailed);
             }
             else
             {
-                result.CaptureTarget = acceptedTarget;
-                result.ScreenshotWidth = accepted.Width;
-                result.ScreenshotHeight = accepted.Height;
-                result.UiScaling = accepted.UiScale;
-                result.Theme = null;
-                result.ThemeWeight = 0;
-                result.ScreenshotPath = acceptedFile != null
-                    ? StoreScreenshot(acceptedFile) ?? acceptedFile
-                    : MoveToScreenshot(accepted.SavedPng);
-                await PriceAsync(result, accepted.Parts).ConfigureAwait(false);
+                FillVision(result, selection, selection.Accepted);
+                result.ScreenshotPath = selection.File != null
+                    ? StoreScreenshot(selection.File) ?? selection.File
+                    : MoveToScreenshot(selection.Accepted.SavedPng);
+                await PriceAsync(result, selection.Accepted.Parts).ConfigureAwait(false);
             }
 
-            return Complete(result, watch);
+            return Complete(result, watch, notify);
+        }
+
+        /// <summary>
+        /// One turn of the two-pass loop on one candidate: the fast read, and,
+        /// when it gives no part, at once the accurate read of the same capture.
+        /// Returns the accurate attempt (not marked Fast) when that read worked;
+        /// it then owns the capture. When it failed, returns the empty fast
+        /// attempt with <see cref="VisionRewardScan.Attempt.FailedAccurate"/>.
+        /// Why every empty turn: fast mode reads nothing at small UI scales, and
+        /// waiting for the end of the budget answered after the reward choice.
+        /// [Claude Sonnet 5.5, 2026-11-29]
+        /// </summary>
+        private VisionRewardScan.Attempt ReadFastThenAccurate(CaptureCandidate candidate, string file)
+        {
+            VisionRewardScan.Attempt fast = _visionLayout.RunFast(candidate.Output, candidate.Window, file, NextCapturePath);
+            if (fast.Error == null && fast.Parts.Count > 0) return fast;
+            string image = file ?? fast.SavedPng;
+            if (image == null) return fast; // nothing was captured
+
+            VisionRewardScan.Attempt accurate = _visionLayout.Run(null, null, image, null);
+            if (accurate.Error != null && fast.Error == null)
+            {
+                fast.FailedAccurate = accurate;
+                return fast;
+            }
+
+            // A read of a file saves no PNG: the capture stays the fast read's.
+            accurate.SavedPng = fast.SavedPng;
+            return accurate;
+        }
+
+        /// <summary>
+        /// The automatic scan: the re-capture loop reads each capture in Vision's
+        /// fast mode (no tiles, one read at the known or estimated UI scale), and
+        /// reads it again accurately at once when fast finds nothing. When fast
+        /// found parts, its record is published, then always a DEEP pass
+        /// (accurate mode, tiles, the unknown-scale second pass) on the same
+        /// capture; the deep record, same ScanId, replaces it, and keeps the
+        /// fast parts when the deep pass reads fewer or fails. When the loop's
+        /// answer came from an accurate read, that read is the deep pass: one
+        /// record. The deep record follows the keep-last-good rule like a manual
+        /// scan. [Claude Sonnet 5.5, 2026-11-29]
+        /// </summary>
+        private async Task<int> RunVisionPassesAsync(Func<string, ScanResult> newRecord, DateTime startedUtc, Stopwatch watch, bool notify)
+        {
+            Selection fast = await SelectAsync(
+                startedUtc.AddSeconds(_options.WaitSeconds), ReadFastThenAccurate).ConfigureAwait(false);
+
+            ScanResult fastRecord = null;
+            if (fast.Accepted != null && fast.Accepted.Fast && fast.Accepted.Parts.Count > 0)
+            {
+                fastRecord = newRecord(StageFast);
+                FillVision(fastRecord, fast, fast.Accepted);
+                // A copy: the capture stays for the deep pass.
+                fastRecord.ScreenshotPath = StoreScreenshot(fast.File ?? fast.Accepted.SavedPng);
+                await PriceAsync(fastRecord, fast.Accepted.Parts).ConfigureAwait(false);
+                Complete(fastRecord, watch, notify);
+            }
+
+            ScanResult deepRecord = newRecord(StageDeep);
+            string image = fast.File ?? fast.Accepted?.SavedPng;
+            if (image == null)
+            {
+                SetError(deepRecord, fast.LastFailed);
+                return Complete(deepRecord, watch, notify);
+            }
+
+            // An answer that is not a fast read is the deep pass already, and an
+            // empty fast read comes here only with its accurate read's failure.
+            // Why reuse them: the same image would give the same result, later.
+            // [Claude Sonnet 5.5, 2026-11-29]
+            VisionRewardScan.Attempt deep = !fast.Accepted.Fast
+                ? fast.Accepted
+                : fast.Accepted.FailedAccurate ?? _visionLayout.Run(null, null, image, null);
+            VisionRewardScan.Attempt chosen = deep;
+            if (deep.Error != null && fast.Accepted.Parts.Count == 0)
+            {
+                // Nothing to fall back on: the deep failure is the result.
+                SetError(deepRecord, deep);
+                TryDelete(fast.Accepted.SavedPng);
+                int failedExit = Complete(deepRecord, watch, notify);
+                if (deepRecord.Trigger != TriggerWatch || fast.File != null) return failedExit;
+                return await RunSecondCaptureAsync(newRecord, fast, deep, deepRecord, failedExit, startedUtc, watch, notify).ConfigureAwait(false);
+            }
+            if (deep.Error != null)
+            {
+                chosen = fast.Accepted;
+                ErrorInfo info = ErrorInfoFor(deep.ErrorCode, deep.Error, deep.Failure, out Exception cause);
+                deepRecord.Notice = $"Deep pass failed ({info.Code} {info.Name}); this is the fast result";
+                // Every GEN- code has a crash report, also when the record keeps
+                // the fast result. [Claude Sonnet 5.5, 2026-11-30]
+                if (info.Generated)
+                {
+                    deepRecord.CrashReport = CrashReport.Write(cause, "scan", info);
+                    if (deepRecord.CrashReport != null) deepRecord.Notice += "; crash report: " + deepRecord.CrashReport;
+                }
+                Main.AddLog("Deep pass failed: " + deep.Error);
+            }
+            else if (deep.Parts.Count < fast.Accepted.Parts.Count)
+            {
+                chosen = fast.Accepted;
+                Main.AddLog($"Deep pass read {deep.Parts.Count} parts, the fast pass {fast.Accepted.Parts.Count}; keeping the fast parts");
+            }
+
+            FillVision(deepRecord, fast, chosen);
+            deepRecord.ScreenshotPath = fast.File != null
+                ? StoreScreenshot(fast.File) ?? fast.File
+                : MoveToScreenshot(fast.Accepted.SavedPng);
+            await PriceAsync(deepRecord, chosen.Parts).ConfigureAwait(false);
+
+            // One notification per new answer: the deep record only notifies
+            // when it reads other names than the fast record did.
+            bool notifyDeep = notify && (fastRecord == null || ScanNews.FoundNewNames(fastRecord, deepRecord));
+            int exit = Complete(deepRecord, watch, notifyDeep);
+            if (deepRecord.Trigger != TriggerWatch || fast.File != null) return exit;
+            return await RunSecondCaptureAsync(newRecord, fast, chosen, deepRecord, exit, startedUtc, watch, notify).ConfigureAwait(false);
+        }
+
+        /// <summary>True once the log shows that the reward screen ended; set by the watch.</summary>
+        public Func<bool> ScreenEndSeen { get; set; }
+
+        // How long after the trigger the extra pass may still start. Internal and
+        // settable for tests. [Claude Sonnet 5.5, 2026-11-30]
+        internal static TimeSpan ExtraPassDeadline { get; set; } = DefaultExtraPassDeadline;
+        internal static TimeSpan DefaultExtraPassDeadline => TimeSpan.FromSeconds(12);
+
+        /// <summary>
+        /// Whether a second read is more reliable than the one held, by what the
+        /// scanner already measures: more names matched to real items; on a tie
+        /// the lower total edit distance of the matches; else the earlier one
+        /// stays, so the page does not flicker. A failed or empty read has no
+        /// names, so it never wins. [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        internal static bool MoreReliable(int names, int distance, int heldNames, int heldDistance) =>
+            names > heldNames || (names == heldNames && names > 0 && distance < heldDistance);
+
+        /// <summary>
+        /// An automatic scan's second screenshot: one accurate read of a new
+        /// capture, right after the in-depth pass of the first (the same picture
+        /// would read the same, and names can appear late). Once, no retry. Only
+        /// a more reliable read changes anything; otherwise there is no record,
+        /// notice or stale mark, because the reward screen may be gone by now.
+        /// That is also why every failure here is only logged.
+        /// [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        private async Task<int> RunSecondCaptureAsync(Func<string, ScanResult> newRecord, Selection fast,
+            VisionRewardScan.Attempt held, ScanResult shown, int exit, DateTime startedUtc, Stopwatch watch, bool notify)
+        {
+            VisionRewardScan.Attempt extra = null;
+            try
+            {
+                // Inside the try: it reads EE.log, which can throw. [Claude Sonnet 5.5, 2026-11-30]
+                if (DateTime.UtcNow - startedUtc >= ExtraPassDeadline || ScreenEndSeen?.Invoke() == true) return exit;
+                var timer = Stopwatch.StartNew();
+                extra = _visionLayout.Run(fast.Candidate.Output, fast.Candidate.Window, null, NextCapturePath);
+                Main.AddLog($"Second capture: {extra.Parts.Count} names, distance {extra.MatchDistance} " +
+                    $"(held: {held.Parts.Count}, {held.MatchDistance}), {timer.ElapsedMilliseconds} ms" +
+                    (extra.Error == null ? "" : ", failed: " + extra.Error));
+                if (extra.Error != null ||
+                    !MoreReliable(extra.Parts.Count, extra.MatchDistance, held.Parts.Count, held.MatchDistance))
+                    return exit;
+
+                ScanResult record = newRecord(StageDeep);
+                FillVision(record, fast, extra);
+                await PriceAsync(record, extra.Parts).ConfigureAwait(false);
+                // Asked again: the read and the prices take seconds, and a record now
+                // would pin over a closed screen. Before the screenshot moves, so
+                // nothing is left pending. [Claude Sonnet 5.5, 2026-11-30]
+                if (ScreenEndSeen?.Invoke() == true) return exit;
+                record.ScreenshotPath = MoveToScreenshot(extra.SavedPng);
+                return Complete(record, watch, notify && ScanNews.FoundNewNames(shown, record));
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                Main.AddLog("Second capture failed: " + ex.Message);
+                return exit;
+            }
+            finally
+            {
+                TryDelete(extra?.SavedPng); // gone already when it won
+            }
+        }
+
+        /// <summary>Copies the capture facts of a Vision attempt into a record.</summary>
+        private static void FillVision(ScanResult result, Selection selection, VisionRewardScan.Attempt attempt)
+        {
+            result.CaptureTarget = selection.Target;
+            result.ScreenshotWidth = attempt.Width;
+            result.ScreenshotHeight = attempt.Height;
+            result.UiScaling = attempt.UiScale;
+            result.Theme = null;
+            result.ThemeWeight = 0;
         }
 
         /// <summary>Prices the recognised parts, flags the best choice and saves the price cache.</summary>
+        // How long a watch record waits for warframe.market before it goes out with
+        // sheet values: the player has about 15 s. The fast record waits least,
+        // because the deep one follows. Manual scans wait for every price.
+        // Internal and settable for tests. [Claude Sonnet 5.5, 2026-11-29]
+        internal static TimeSpan FastPriceBudget { get; set; } = DefaultFastPriceBudget;
+        internal static TimeSpan LastPriceBudget { get; set; } = DefaultLastPriceBudget;
+        internal static TimeSpan DefaultFastPriceBudget => TimeSpan.FromSeconds(1);
+        internal static TimeSpan DefaultLastPriceBudget => TimeSpan.FromSeconds(4);
+
+        // Prices the parts into the record. The fast record also carries the
+        // desktop notification: with sheet values its "Take X" can differ from
+        // the later price. Accepted, because late advice is worse.
+        // [Claude Sonnet 5.5, 2026-11-29]
         private async Task PriceAsync(ScanResult result, List<string> parts)
         {
-            result.Choices = await PriceChoicesAsync(parts).ConfigureAwait(false);
+            TimeSpan? budget = result.Trigger != TriggerWatch ? (TimeSpan?)null
+                : result.Stage == StageFast ? FastPriceBudget : LastPriceBudget;
+            (List<ScanChoice> choices, bool late) = await PriceChoicesAsync(parts, budget).ConfigureAwait(false);
+            result.Choices = choices;
+            NotePriceFailure(result);
+            if (late && result.Stage != StageFast)
+            {
+                ErrorInfo info = ErrorCatalog.Get("NET-001");
+                AddPriceNote(result, info,
+                    $"Some prices did not arrive in time ({info.Code} {info.Name}); sheet values are used where known");
+            }
             result.PriceCache = new PriceCacheStats
             {
                 Hits = _cache.Hits,
@@ -275,20 +646,91 @@ namespace WFInfo.Scan
             SetRecommendations(result);
         }
 
-        /// <summary>Finishes the record: timing, persist, console summary, notification.</summary>
-        private int Complete(ScanResult result, Stopwatch watch)
+        /// <summary>Says which prices came from the sheet because warframe.market failed, with the code.</summary>
+        // Only this scan's failure: the code is taken, not just read. Notices are
+        // joined, so a price note is not dropped when the record has one.
+        // [Claude Sonnet 5.5, 2026-11-29]
+        private void NotePriceFailure(ScanResult result)
+        {
+            ErrorInfo info = ErrorCatalog.Get(_cache.TakeFailureCode());
+            if (info == null) return; // only "no recent sales", which is not a failure
+            AddPriceNote(result, info,
+                $"Some prices were not fetched ({info.Code} {info.Name}); sheet values are used where known");
+        }
+
+        private static void AddPriceNote(ScanResult result, ErrorInfo info, string note)
+        {
+            Console.Error.WriteLine($"WARNING {info}: {note}");
+            Main.AddLog(note);
+            result.Notice = result.Notice == null ? note : result.Notice + "; " + note;
+        }
+
+        /// <summary>Finishes the record: timing, publish, console summary, notification.</summary>
+        private int Complete(ScanResult result, Stopwatch watch, bool notify)
         {
             result.FinishedAt = ScanPaths.Iso(DateTime.UtcNow);
             result.DurationMs = watch.ElapsedMilliseconds;
 
-            Persist(result);
-            Print(result);
+            // Records store the home folder as "~". Here, because every record
+            // passes through once, after the files were used by their full path.
+            // [Claude Sonnet 5.5, 2026-11-30]
+            result.CaptureTarget = Redact.HomePath(result.CaptureTarget);
+            result.ScreenshotPath = Redact.HomePath(result.ScreenshotPath);
+            ScanResult published = Persist(result, out bool keptPrevious);
+            Print(result, saved: published != null);
+            // Why the null check: keptPrevious already implies a record, but only through
+            // Persist, which Sonar's S2259 can't follow. [Claude Opus 5.5, 2026-11-30]
+            if (published != null && keptPrevious) Console.WriteLine($"  kept:     the last good record ({published.Notice})");
+            if (published != null && !keptPrevious && result.Trigger == TriggerWatch) AutoPin?.OnPublished(published);
 
-            if (_options.Notify) SendNotification(result);
+            if (notify) SendNotification(result);
             if (_options.PrintJson) Console.WriteLine(JsonConvert.SerializeObject(result, Formatting.Indented));
 
+            if (published == null)
+            {
+                // The dashboard still shows the previous record: never report success.
+                Console.Error.WriteLine($"ERROR {ErrorCatalog.Get(ScansFolderCode)}: the scan record was not saved (see debug.log)");
+                return 1;
+            }
             return result.Error == null ? 0 : 1;
         }
+
+        /// <summary>Sets Error and the catalog fields from a failed Vision attempt (null: nothing was captured).</summary>
+        private static void SetError(ScanResult result, VisionRewardScan.Attempt failed)
+        {
+            if (failed == null)
+                SetError(result, "no screenshot could be captured or read", CaptureFailedCode, null);
+            else
+                SetError(result, failed.Error, failed.ErrorCode, failed.Failure);
+        }
+
+        /// <summary>
+        /// Sets Error, ErrorCode, ErrorName and ErrorAction. A known catalog
+        /// code is used as is; anything else gets a generated GEN- code from
+        /// the exception and a crash report (its path goes in CrashReport).
+        /// </summary>
+        internal static void SetError(ScanResult result, string message, string code, Exception failure)
+        {
+            ErrorInfo info = ErrorInfoFor(code, message, failure, out Exception cause);
+            // The code comes from the unchanged message; the stored text is
+            // scrubbed. [Claude Sonnet 5.5, 2026-11-30]
+            result.Error = Redact.Text(message);
+            result.ErrorCode = info.Code;
+            result.ErrorName = info.Name;
+            result.ErrorAction = info.Action;
+            if (info.Generated) result.CrashReport = CrashReport.Write(cause, "scan", info);
+        }
+
+        private static ErrorInfo ErrorInfoFor(string code, string message, Exception failure, out Exception cause)
+        {
+            cause = failure ?? new InvalidOperationException(message);
+            return ErrorCatalog.Get(code) ?? ErrorCatalog.ForException(cause);
+        }
+
+        /// <summary>Catalog codes the runner sets itself (errors/catalog.json).</summary>
+        internal const string CaptureFailedCode = "CAP-004";
+        internal const string ScreenshotUnreadableCode = "CAP-005";
+        internal const string ScansFolderCode = "DAT-004";
 
         /// <summary>
         /// A new capture path for one helper call: scans/capture-&lt;pid&gt;-&lt;n&gt;.png.
@@ -304,12 +746,12 @@ namespace WFInfo.Scan
         /// The helper's capture becomes the pending screenshot (same directory, so
         /// a rename); <see cref="Persist"/> publishes it as scans/last.png.
         /// </summary>
-        private static string MoveToScreenshot(string savedPng)
+        private string MoveToScreenshot(string savedPng)
         {
             try
             {
                 if (string.IsNullOrEmpty(savedPng) || !File.Exists(savedPng)) return null;
-                File.Move(savedPng, PendingScreenshot, overwrite: true);
+                File.Move(savedPng, _publisher.PendingScreenshot, overwrite: true);
                 return ScanPaths.ScreenshotPng;
             }
             catch (Exception ex)
@@ -368,9 +810,6 @@ namespace WFInfo.Scan
             string directory = Path.Combine(Path.GetTempPath(), "wfinfo-scan-" + Environment.ProcessId);
             Directory.CreateDirectory(directory);
 
-            if (!string.IsNullOrEmpty(_options.Window))
-                throw new ArgumentException("--window is a macOS window id; on Linux use --region \"X,Y WxH\"");
-
             if (!string.IsNullOrEmpty(_options.Region))
             {
                 candidates.Add(new CaptureCandidate(
@@ -403,7 +842,10 @@ namespace WFInfo.Scan
         }
 
         /// <summary>Prices every part concurrently: cache hits answer instantly, misses fetch in parallel.</summary>
-        private async Task<List<ScanChoice>> PriceChoicesAsync(List<string> parts)
+        // A lookup that is not done when the budget ends counts as unpriced, so the
+        // sheet value answers; Late says that this happened.
+        // [Claude Sonnet 5.5, 2026-11-29]
+        private async Task<(List<ScanChoice> Choices, bool Late)> PriceChoicesAsync(List<string> parts, TimeSpan? budget)
         {
             var timeToLive = TimeSpan.FromHours(_options.TtlHours);
             var entries = parts.Select(part => _sheet.Lookup(part)).ToList();
@@ -413,7 +855,21 @@ namespace WFInfo.Scan
                     : _cache.ResolveAsync(entry.Slug, timeToLive, _options.Refresh))
                 .ToArray();
 
-            PriceQuote[] quotes = await Task.WhenAll(lookups).ConfigureAwait(false);
+            Task all = Task.WhenAll(lookups);
+            if (budget == null)
+            {
+                await all.ConfigureAwait(false);
+            }
+            else
+            {
+                using var delay = new CancellationTokenSource();
+                await Task.WhenAny(all, Task.Delay(budget.Value, delay.Token)).ConfigureAwait(false);
+                delay.Cancel(); // no timer left behind when the lookups win
+            }
+            bool late = !all.IsCompleted;
+            PriceQuote[] quotes = lookups
+                .Select(lookup => lookup.IsCompletedSuccessfully ? lookup.Result : null)
+                .ToArray();
 
             var choices = new List<ScanChoice>();
             for (int i = 0; i < parts.Count; i++)
@@ -449,7 +905,7 @@ namespace WFInfo.Scan
 
                 choices.Add(choice);
             }
-            return choices;
+            return (choices, late);
         }
 
         /// <summary>
@@ -461,51 +917,65 @@ namespace WFInfo.Scan
         /// attempt therefore retries once per theme before giving up. `--theme`
         /// pins the theme and skips the probe (and the retries).
         /// </summary>
-        private List<string> RecognizeParts(Bitmap image, out string themeUsed, out double themeWeight)
+        /// <summary>What reading one image with several themes gave.</summary>
+        internal sealed record ThemeRead(List<string> Parts, WFtheme Theme, int Tries, Exception Failure);
+
+        /// <summary>
+        /// Tries the pinned theme, or the detected one (read(null)) and then the
+        /// other candidates until one gives parts. Failure is the first exception,
+        /// set only when every try threw: one clean try means "nothing found",
+        /// because a wrong theme's filter may throw on a normal screen (how often
+        /// is not known). [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        internal static ThemeRead TryThemes(Func<WFtheme?, List<string>> read, WFtheme detected,
+            WFtheme? pinned, IEnumerable<WFtheme> candidates)
         {
-            WFtheme detected = OCR.GetThemeWeighted(out themeWeight, image);
-            themeUsed = detected.ToString();
-
-            if (_options.Theme != null && _options.Theme != WFtheme.AUTO)
+            var tries = pinned != null
+                ? new List<WFtheme?> { pinned }
+                : new List<WFtheme?> { null }
+                    .Concat(candidates.Where(theme => theme != detected).Select(theme => (WFtheme?)theme)).ToList();
+            Exception first = null;
+            int threw = 0, count = 0;
+            foreach (WFtheme? theme in tries)
             {
-                themeUsed = _options.Theme.Value.ToString();
-                _settings.ThemeSelection = _options.Theme.Value;
-                List<string> pinned = ExtractParts(image);
-                _settings.ThemeSelection = WFtheme.AUTO;
-                return pinned;
-            }
-
-            List<string> parts = ExtractParts(image);
-            if (parts.Count > 0) return parts;
-
-            foreach (WFtheme theme in ScanOptions.ThemeCandidates())
-            {
-                if (theme == detected) continue;
-
-                _settings.ThemeSelection = theme;
-                List<string> attempt = ExtractParts(image);
-                if (attempt.Count > 0)
+                count++;
+                try
                 {
-                    themeUsed = theme.ToString();
-                    parts = attempt;
-                    break;
+                    List<string> parts = read(theme);
+                    if (parts.Count > 0) return new ThemeRead(parts, theme ?? detected, count, null);
+                }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    Main.AddLog("Reward extraction failed: " + ex);
+                    first ??= ex;
+                    threw++;
                 }
             }
-
-            _settings.ThemeSelection = WFtheme.AUTO;
-            return parts;
+            return new ThemeRead(new List<string>(), pinned ?? detected, count, threw == count ? first : null);
         }
 
-        private List<string> ExtractParts(Bitmap image)
+        // WFInfo's own extraction on one image. Its ProcessRewardScreenForTest
+        // catches extraction errors itself (and a missing engine) and answers
+        // empty: those stay "nothing found" (RequireEngines covers the engine).
+        // [Claude Sonnet 5.5, 2026-11-30]
+        private List<string> RecognizeParts(Bitmap image, out string themeUsed, out double themeWeight, out Exception failure)
         {
+            WFtheme detected = OCR.GetThemeWeighted(out themeWeight, image);
+            WFtheme? pinned = _options.Theme != null && _options.Theme != WFtheme.AUTO ? _options.Theme : null;
             try
             {
-                return OCR.ProcessRewardScreenForTest(image, _window) ?? new List<string>();
+                ThemeRead read = TryThemes(theme =>
+                {
+                    _settings.ThemeSelection = theme ?? WFtheme.AUTO;
+                    return OCR.ProcessRewardScreenForTest(image, _window) ?? new List<string>();
+                }, detected, pinned, ScanOptions.ThemeCandidates());
+                themeUsed = read.Theme.ToString();
+                failure = read.Failure;
+                return read.Parts;
             }
-            catch (Exception ex)
+            finally
             {
-                Main.AddLog("Reward extraction failed: " + ex);
-                return new List<string>();
+                _settings.ThemeSelection = WFtheme.AUTO;
             }
         }
 
@@ -556,7 +1026,7 @@ namespace WFInfo.Scan
         }
 
         /// <summary>Keeps the OCR'd screenshot next to the scan records for the dashboard.</summary>
-        private static string StoreScreenshot(string sourcePath)
+        private string StoreScreenshot(string sourcePath)
         {
             try
             {
@@ -564,7 +1034,7 @@ namespace WFInfo.Scan
                 if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(ScanPaths.ScreenshotPng), StringComparison.Ordinal))
                     return ScanPaths.ScreenshotPng;
 
-                File.Copy(sourcePath, PendingScreenshot, overwrite: true);
+                File.Copy(sourcePath, _publisher.PendingScreenshot, overwrite: true);
                 return ScanPaths.ScreenshotPng;
             }
             catch (Exception ex)
@@ -575,11 +1045,11 @@ namespace WFInfo.Scan
         }
 
         /// <summary>Writes an in-memory capture as the dashboard's scan screenshot.</summary>
-        private static string StorePng(byte[] png)
+        private string StorePng(byte[] png)
         {
             try
             {
-                File.WriteAllBytes(PendingScreenshot, png);
+                File.WriteAllBytes(_publisher.PendingScreenshot, png);
                 return ScanPaths.ScreenshotPng;
             }
             catch (Exception ex)
@@ -590,102 +1060,26 @@ namespace WFInfo.Scan
         }
 
         /// <summary>
-        /// This run's screenshot before it is published: inside scans/ (never
-        /// $TMPDIR), named per process, so a killed scan leaves only this file.
+        /// Publishes the record (see <see cref="ScanPublisher"/>: the atomic
+        /// last.png + latest.json pair, the history file, and the keep-last-good
+        /// rule). Returns the record latest.json now holds, or null when the
+        /// publish failed.
         /// </summary>
-        private static string PendingScreenshot =>
-            Path.Combine(ScanPaths.ScansDir, "last.png." + Environment.ProcessId + ".tmp");
-
-        private static string PendingRecord =>
-            Path.Combine(ScanPaths.ScansDir, "latest.json." + Environment.ProcessId + ".tmp");
-
-        /// <summary>
-        /// Writes latest.json plus one timestamped record, newest 60 kept.
-        ///
-        /// The screenshot and the record are published as a pair: both are first
-        /// written completely under per-process temporary names in scans/, then
-        /// renamed into place, the screenshot first and the record last. A scan
-        /// killed before the renames leaves the previous last.png/latest.json pair
-        /// untouched (only .tmp files, which a later run deletes), and latest.json
-        /// is never seen half-written.
-        /// </summary>
-        private static void Persist(ScanResult result)
+        private ScanResult Persist(ScanResult result, out bool keptPrevious)
         {
             try
             {
-                string json = JsonConvert.SerializeObject(result, Formatting.Indented);
-                File.WriteAllText(PendingRecord, json);
-                if (File.Exists(PendingScreenshot))
-                    File.Move(PendingScreenshot, ScanPaths.ScreenshotPng, overwrite: true);
-                File.Move(PendingRecord, ScanPaths.LatestScan, overwrite: true);
-
-                string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmssfff", CultureInfo.InvariantCulture);
-                File.WriteAllText(Path.Combine(ScanPaths.ScansDir, "scan-" + stamp + ".json"), json);
-
-                foreach (FileInfo old in new DirectoryInfo(ScanPaths.ScansDir).GetFiles("*.json")
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .Skip(RetentionFiles))
-                {
-                    try { old.Delete(); } catch { /* keep going; the next scan retries */ }
-                }
-
+                ScanResult published = _publisher.Publish(result, DateTime.Now, out keptPrevious);
                 Main.AddLog("Scan persisted to: " + ScanPaths.ScansDir);
+                return published;
             }
             catch (Exception ex)
             {
                 Main.AddLog("Failed to persist the scan: " + ex.Message);
-                TryDelete(PendingRecord);
-                TryDelete(PendingScreenshot);
-            }
-        }
-
-        /// <summary>
-        /// Deletes pending files that a killed scan left behind: those whose
-        /// process is gone, and any older than ten minutes. A scan still running
-        /// in another process keeps its own.
-        /// </summary>
-        private static void DeleteStalePending()
-        {
-            try
-            {
-                DateTime cutoff = DateTime.UtcNow.AddMinutes(-10);
-                foreach (FileInfo pending in new DirectoryInfo(ScanPaths.ScansDir).GetFiles("*.tmp"))
-                {
-                    // last.png.<pid>.tmp / latest.json.<pid>.tmp
-                    string name = pending.Name;
-                    if (!name.StartsWith("last.png.", StringComparison.Ordinal) &&
-                        !name.StartsWith("latest.json.", StringComparison.Ordinal))
-                        continue;
-                    string[] parts = name.Split('.');
-                    bool ownerGone = parts.Length >= 4 &&
-                        int.TryParse(parts[parts.Length - 2], NumberStyles.None, CultureInfo.InvariantCulture, out int pid) &&
-                        pid != Environment.ProcessId && !ProcessRunning(pid);
-                    if (ownerGone || pending.LastWriteTimeUtc < cutoff)
-                    {
-                        try { pending.Delete(); } catch { /* the next run retries */ }
-                    }
-                }
-            }
-            catch
-            {
-                // best-effort
-            }
-        }
-
-        private static bool ProcessRunning(int pid)
-        {
-            try
-            {
-                using (Process process = Process.GetProcessById(pid))
-                    return !process.HasExited;
-            }
-            catch (ArgumentException)
-            {
-                return false;
-            }
-            catch (InvalidOperationException)
-            {
-                return false;
+                TryDelete(_publisher.PendingRecord);
+                TryDelete(_publisher.PendingScreenshot);
+                keptPrevious = false;
+                return null;
             }
         }
 
@@ -729,9 +1123,11 @@ namespace WFInfo.Scan
             Notifier.Send(summary, body);
         }
 
-        private static void Print(ScanResult result)
+        private static void Print(ScanResult result, bool saved)
         {
-            Console.WriteLine("Warframe Info — reward screen scan");
+            Console.WriteLine(result.Stage == StageFast || result.Stage == StageDeep
+                ? $"Warframe Info — reward screen scan ({result.Stage} pass)"
+                : "Warframe Info — reward screen scan");
             Console.WriteLine($"  started:  {result.StartedAt} ({result.DurationMs} ms)");
 
             if (result.ScreenshotWidth > 0)
@@ -743,7 +1139,8 @@ namespace WFInfo.Scan
 
             if (result.Choices.Count == 0)
             {
-                Console.WriteLine($"  no choices: {result.Error ?? "no reward screen detected"}");
+                Console.WriteLine($"  no choices: {result.Error ?? "no reward screen detected"}" +
+                    (result.ErrorCode == null ? string.Empty : $" [{result.ErrorCode} {result.ErrorName}]"));
             }
             else
             {
@@ -762,7 +1159,8 @@ namespace WFInfo.Scan
                     Console.WriteLine($"  TAKE: {result.Best.Part} — {FormatPlat(result.Best.Plat)}p");
             }
 
-            Console.WriteLine($"  saved:    {ScanPaths.LatestScan}");
+            // Only what really was saved. [Claude Sonnet 5.5, 2026-11-30]
+            if (saved) Console.WriteLine($"  saved:    {ScanPaths.LatestScan}");
         }
 
         private static Bitmap TryLoad(string path, out string error)
@@ -836,6 +1234,22 @@ namespace WFInfo.Scan
             {
                 // best-effort
             }
+        }
+
+        /// <summary>The attempt a Vision pass kept, where it came from, and the last failure.</summary>
+        private sealed class Selection
+        {
+            public VisionRewardScan.Attempt Accepted { get; set; }
+            public string Target { get; set; }
+
+            /// <summary>What gave the accepted attempt.</summary>
+            public CaptureCandidate Candidate { get; set; }
+
+            /// <summary>The --file path when the candidate was a file, else null.</summary>
+            public string File { get; set; }
+
+            /// <summary>The newest failed attempt, or null.</summary>
+            public VisionRewardScan.Attempt LastFailed { get; set; }
         }
 
         private readonly struct CaptureCandidate
