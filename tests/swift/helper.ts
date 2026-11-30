@@ -8,6 +8,15 @@ const HELPER = Deno.env.get("WFINFO_TEST_HELPER") ??
     new URL("headless/bin/Debug/net9.0/wfinfo-mac", ROOT).pathname,
   );
 
+/**
+ * Seconds one helper call may take. The first Vision call of a new binary
+ * prepares Apple's models (about 45 s on an M-series Mac); later calls take
+ * under a second.
+ */
+const CALL_LIMIT_SECONDS = Number(
+  Deno.env.get("WFINFO_HELPER_LIMIT_SECONDS") || 180,
+);
+
 /** WFInfo's 1080p reward constants (OCR.pixle* / pixelRewardLineHeight). */
 export const LAYOUT = [
   "--reward-width",
@@ -46,9 +55,45 @@ export interface HelperResult {
   stderr: string;
 }
 
+/** Output of a diagnostic command; its own failure is part of the answer. */
+async function probe(command: string, args: string[]): Promise<string> {
+  try {
+    const result = await new Deno.Command(command, { args }).output();
+    return new TextDecoder().decode(result.stdout) +
+      new TextDecoder().decode(result.stderr);
+  } catch (error) {
+    return `${command}: ${(error as Error).message}`;
+  }
+}
+
+/**
+ * What a process that gave no answer is doing: its CPU use tells a stuck
+ * process (about 0 %) from a slow one, and the stack sample names the code.
+ */
+async function diagnose(pid: number, dir: string): Promise<string> {
+  const usage = await probe("ps", [
+    "-o",
+    "%cpu=,state=,time=",
+    "-p",
+    String(pid),
+  ]);
+  const report = `${dir}/sample.txt`;
+  const said = await probe("sample", [String(pid), "3", "-file", report]);
+  let stacks: string;
+  try {
+    const all = await Deno.readTextFile(report);
+    const from = all.indexOf("Call graph:");
+    stacks = all.slice(Math.max(from, 0)).split("\n").slice(0, 150).join("\n");
+  } catch {
+    stacks = `no stack sample: ${said}`;
+  }
+  return `cpu %, state, cpu time: ${usage.trim()}\n${stacks}`;
+}
+
 export async function helper(
   args: string[],
   input?: Uint8Array,
+  limitSeconds = CALL_LIMIT_SECONDS,
 ): Promise<HelperResult> {
   const child = new Deno.Command(HELPER, {
     args,
@@ -63,7 +108,27 @@ export async function helper(
     await writer.write(input).catch(() => {});
     await writer.close().catch(() => {});
   }
-  const result = await done;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), limitSeconds * 1000);
+  });
+  const result = await Promise.race([done, late]);
+  clearTimeout(timer);
+  if (result === null) {
+    const message = `no answer from wfinfo-mac ${args.join(" ")} ` +
+      `within ${limitSeconds} s`;
+    // Printed at once: a suite limit can stop the run before the summary.
+    console.error(`TIME LIMIT: ${message}`);
+    const dir = await Deno.makeTempDir({ prefix: "wfinfo-sample-" });
+    try {
+      console.error(await diagnose(child.pid, dir));
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+      child.kill("SIGKILL");
+      await done;
+    }
+    throw new Error(message);
+  }
   return {
     code: result.code,
     stdout: result.stdout,

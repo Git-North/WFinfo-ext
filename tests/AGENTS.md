@@ -23,6 +23,13 @@ Tests next to dashboard sources (`dashboard/src/**/*_test.ts`) stay there.
   (SonarQube generic format) and `sonar.args` (one scanner argument per report
   that exists). The SonarQube workflow reads only `sonar.args`. Rust coverage
   needs `cargo-llvm-cov` and `rustup component add llvm-tools-preview`.
+- Time limits, so a hang names itself: one helper call in `tests/swift/` may
+  take 180 s (`WFINFO_HELPER_LIMIT_SECONDS`); past it the test prints the
+  command, its CPU use (about 0 % means stuck, not slow) and a `sample` stack.
+  `dotnet test` stops after 5 min without progress and names the test.
+  `tests/run.ts` gives each suite its own limit (`LIMIT_MINUTES`;
+  `WFINFO_SUITE_LIMIT_MINUTES` overrides all), stops its whole process group,
+  and runs the other suites.
 - A .NET test must never touch the user's real WFInfo data. On macOS .NET
   ignores a temporary `HOME` for ApplicationData; only `CFFIXED_USER_HOME`,
   set before the process starts, to a folder that holds

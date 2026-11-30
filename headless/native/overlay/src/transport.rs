@@ -128,7 +128,15 @@ fn connect(path: &Path, deadline: &Deadline) -> Result<Socket, Error> {
     })?;
     let mut delays = CONNECT_RETRY_MS.into_iter().map(Duration::from_millis);
     let mut was_refused = false;
+    let mut last: Option<io::Error> = None;
     loop {
+        // Why the last cause: a sleep can end after the deadline (seen on a busy
+        // macOS CI machine), and the error must still name the real cause and
+        // not a timeout. [Claude Opus 5.5, 2026-11-30]
+        let left = match (deadline.remaining(), &last) {
+            (Err(_), Some(cause)) => return Err(connect_error(path, cause, deadline)),
+            (left, _) => left?,
+        };
         let socket = Socket::new(Domain::UNIX, Type::STREAM, None).map_err(|e| {
             Error::new(
                 Kind::NoUnixSockets,
@@ -137,7 +145,7 @@ fn connect(path: &Path, deadline: &Deadline) -> Result<Socket, Error> {
                 ),
             )
         })?;
-        let cause = match try_connect(&socket, &address, deadline.remaining()?) {
+        let cause = match try_connect(&socket, &address, left) {
             Ok(()) => return Ok(socket),
             Err(cause) => cause,
         };
@@ -151,9 +159,10 @@ fn connect(path: &Path, deadline: &Deadline) -> Result<Socket, Error> {
         // names the real cause instead of a timeout.
         if (refused || busy || replacing)
             && let Some(delay) = delays.next()
-            && delay < deadline.remaining()?
+            && deadline.remaining().is_ok_and(|left| delay < left)
         {
             thread::sleep(delay);
+            last = Some(cause);
             continue;
         }
         return Err(connect_error(path, &cause, deadline));

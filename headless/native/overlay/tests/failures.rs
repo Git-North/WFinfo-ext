@@ -73,7 +73,13 @@ fn a_short_timeout_stops_the_retries_and_still_says_refused() {
     let dir = TestDir::new();
     drop(bind(&dir.socket()));
     let start = Instant::now();
-    let failure = failed(ask(&dir.socket(), &json!({"cmd": "list", "timeoutMs": 60})));
+    // Why 300: below the whole retry time (775 ms and more), and enough for the
+    // first connect on a busy CI machine.
+    // [Claude Opus 5.5, 2026-11-30]
+    let failure = failed(ask(
+        &dir.socket(),
+        &json!({"cmd": "list", "timeoutMs": 300}),
+    ));
     assert_kind(&failure, Kind::Refused, "nothing answers");
     assert!(
         start.elapsed() < Duration::from_millis(700),
