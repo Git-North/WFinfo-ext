@@ -52,7 +52,8 @@ namespace WFInfo.Headless.Tests
 
         /// <summary>One watch scan: the fast and first deep reads give `first`, the new capture `extra`.</summary>
         private async Task<(JObject[] History, JObject Latest, int LiveAccurate, string Console)> Watch(
-            JObject first, JObject extra, string log = RewardLine, bool extraFails = false)
+            JObject first, JObject extra, string log = RewardLine, bool extraFails = false,
+            bool endsDuringExtra = false)
         {
             using var fake = new FakeCaptureHelper();
             fake.Answer("fast", first, withLines: true);
@@ -63,6 +64,7 @@ namespace WFInfo.Headless.Tests
             _env.Set(MacHelper.Variable, fake.Path);
 
             string path = _dir.Write("wf/EE.log", "");
+            if (endsDuringExtra) fake.Write("end-on-live", path);
             using var console = new ConsoleCapture();
             Task<int> run = Task.Run(() => HeadlessProgram.Main(new[]
                 { "--scan", "--watch", "--once", "--no-notify", "--log", path, "--ui-scale", "0.9" }));
@@ -166,6 +168,19 @@ namespace WFInfo.Headless.Tests
 
             Assert.Equal(0, seen.LiveAccurate);
             Assert.Equal(2, seen.History.Length);
+        }
+
+        // If this fails, a better read that arrives after the screen closed still
+        // replaces the record and pins its names. [Claude Sonnet 5.5, 2026-11-30]
+        [MacSandboxFact]
+        public async Task A_better_read_is_dropped_when_the_screen_ended_meanwhile()
+        {
+            var seen = await Watch(Without("forma"), Without(null), endsDuringExtra: true);
+
+            Assert.Equal(1, seen.LiveAccurate);
+            Assert.Equal(2, seen.History.Length);
+            Assert.Equal(Parts(seen.History[1]), Parts(seen.Latest));
+            Assert.Empty(Directory.GetFiles(ScanPaths.ScansDir, "*.tmp"));
         }
 
         [MacSandboxFact]

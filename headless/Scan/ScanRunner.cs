@@ -574,8 +574,12 @@ namespace WFInfo.Scan
 
                 ScanResult record = newRecord(StageDeep);
                 FillVision(record, fast, extra);
-                record.ScreenshotPath = MoveToScreenshot(extra.SavedPng);
                 await PriceAsync(record, extra.Parts).ConfigureAwait(false);
+                // Asked again: the read and the prices take seconds, and a record now
+                // would pin over a closed screen. Before the screenshot moves, so
+                // nothing is left pending. [Claude Sonnet 5.5, 2026-11-30]
+                if (ScreenEndSeen?.Invoke() == true) return exit;
+                record.ScreenshotPath = MoveToScreenshot(extra.SavedPng);
                 return Complete(record, watch, notify && ScanNews.FoundNewNames(shown, record));
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
