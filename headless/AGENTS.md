@@ -290,7 +290,11 @@ code type-checks without WPF/WinForms/Win32.
     have no code and stay an `InvalidOperationException`. `MacHelper` itself
     throws SYS-001 (not built / cannot start), SYS-002 (timeout), SYS-003 (no
     JSON), SYS-004 (bad `WFINFO_MAC_HELPER`).
-  - The layout library answers `{"error":{"code":"LAY-001"|"LAY-002","message":…}}`.
+  - The layout library answers `{"error":{"code":"LAY-…","message":…}}`
+    (the LAY- codes: `errors/AGENTS.md`). Its C ABI checks the helper's values
+    before the layout; `layout_json` is the layout alone, which the parity
+    cases compare with the C# answers. An answer with no slots and no error
+    means the screen has no readable reward name.
     Read any component's error object with `ErrorMapping.FromJson`; it keeps
     a well-formed code that the catalog does not list (e.g. PLG-).
   - Crash reports go only to `<app dir>/crash-reports/` (newest 20). A test or
