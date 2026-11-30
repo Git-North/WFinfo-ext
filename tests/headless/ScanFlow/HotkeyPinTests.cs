@@ -283,6 +283,51 @@ namespace WFInfo.Tests.ScanPasses
             Assert.False(_plugin.Pinned);
         }
 
+        // The watch's rule holds for the hotkey time too: after an answer that the
+        // window or Steam is gone, a later pin is the user's. [Claude Sonnet 5.5, 2026-11-30]
+        [Theory]
+        [InlineData("PLG-001")]
+        [InlineData("PLG-002")]
+        [InlineData("PLG-008")]
+        public async Task AUsersPinMadeAfterTheTimedUnpinFoundOursGoneSurvives(string code)
+        {
+            _plugin.Fail("unpin", code);
+            HotkeyPin hold = Create();
+            hold.OnScan(Scan("Forma Blueprint"));
+            await Settle(hold);
+            await Expire(hold, 15);
+            Assert.False(_marker.Present);
+
+            _plugin.Pinned = true; // the user, in a new window or a new Steam
+            await hold.StopAsync();
+
+            Assert.Equal(1, _plugin.Count("unpin"));
+            Assert.True(_plugin.Pinned);
+        }
+
+        // A second press that learns ours is gone: its time must not unpin either.
+        // [Claude Sonnet 5.5, 2026-11-30]
+        [Theory]
+        [InlineData("PLG-001")]
+        [InlineData("PLG-002")]
+        [InlineData("PLG-008")]
+        public async Task AfterASecondPressFoundOursGoneTheTimeTakesNoPin(string code)
+        {
+            HotkeyPin hold = Create();
+            hold.OnScan(Scan("Forma Blueprint"));
+            await Settle(hold);
+
+            _plugin.Fail("list", code);
+            hold.OnScan(Scan("Forma Blueprint"));
+            await Settle(hold);
+            _plugin.Pinned = true; // the user
+            await Expire(hold, 15);
+            await hold.StopAsync();
+
+            Assert.Equal(0, _plugin.Count("unpin"));
+            Assert.True(_plugin.Pinned);
+        }
+
         [Fact]
         public async Task ServingTakesTheNamedScanOnlyAndUnpinsWhenTheInputEnds()
         {
