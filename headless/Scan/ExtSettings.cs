@@ -212,7 +212,9 @@ namespace WFInfo.Scan
             object raw = (token as JValue)?.Value;
             if (!(raw is long || raw is double)) return false;
             double number = Convert.ToDouble(raw, System.Globalization.CultureInfo.InvariantCulture);
-            if (number < MinOverlayPinSeconds || number > MaxOverlayPinSeconds || number != Math.Floor(number)) return false;
+            // A fraction is refused. Why "<": the same for a number in range, and no
+            // exact floating point comparison (Sonar S1244). [Claude Opus 5.5, 2026-11-30]
+            if (number < MinOverlayPinSeconds || number > MaxOverlayPinSeconds || Math.Floor(number) < number) return false;
             seconds = (int)number;
             return true;
         }

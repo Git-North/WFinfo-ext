@@ -56,7 +56,7 @@ namespace WFInfo.Scan
                 ExtSettings settings = _settings();
                 if (!settings.OverlayPin) return;
                 if (settings.WarningCode != null) _warn(record, settings.WarningCode, settings.WarningDetail);
-                _running?.Cancel();
+                EndRunning();
                 _running = new CancellationTokenSource();
                 _pin.PinAgain(record);
                 _timer = ReleaseAfterAsync(TimeSpan.FromSeconds(settings.OverlayPinSeconds), _running.Token);
@@ -75,9 +75,21 @@ namespace WFInfo.Scan
             lock (_gate)
             {
                 _stopped = true;
-                _running?.Cancel();
+                EndRunning();
             }
             return _pin.FlushAsync();
+        }
+
+        /// <summary>
+        /// Cancels and frees the running time; only inside the lock. Its token
+        /// still says "cancelled" afterwards, which <see cref="ReleaseAfterAsync"/>
+        /// reads. [Claude Opus 5.5, 2026-11-30]
+        /// </summary>
+        private void EndRunning()
+        {
+            _running?.Cancel();
+            _running?.Dispose();
+            _running = null;
         }
 
         /// <summary>
@@ -95,7 +107,7 @@ namespace WFInfo.Scan
                 {
                     while (true)
                     {
-                        Task<string> read = Task.Run(input.ReadLine);
+                        Task<string> read = Task.Run(input.ReadLine, CancellationToken.None);
                         if (await Task.WhenAny(read, stopped.Task).ConfigureAwait(false) != read) break;
                         string line = await read.ConfigureAwait(false);
                         if (line == null) break;
