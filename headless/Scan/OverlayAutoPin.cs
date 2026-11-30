@@ -83,7 +83,18 @@ namespace WFInfo.Scan
             Enqueue(() => PinAsync(record));
         }
 
-        /// <summary>EE.log says the reward screen is over.</summary>
+        /// <summary>
+        /// A hotkey scan: as <see cref="OnPublished"/>, but the same names count
+        /// again. Why: each press asks for the window, also after the user took it
+        /// off; `list` still protects a window that is pinned. [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        public void PinAgain(ScanResult record)
+        {
+            _screen = null;
+            OnPublished(record);
+        }
+
+        /// <summary>EE.log says the reward screen is over (or a hotkey pin's time is).</summary>
         public void OnRewardScreenEnded()
         {
             _screen = null;

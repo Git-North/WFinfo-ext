@@ -265,6 +265,10 @@ namespace WFInfo
                 return ExitAllPassed;
             }
 
+            // Before the OCR engines and market data: holding a pin needs neither.
+            // [Claude Sonnet 5.5, 2026-11-30]
+            if (options.PinHold) return await HoldPinsAsync(options).ConfigureAwait(false);
+
             if (options.Ocr == "tesseract")
             {
                 // WFInfo's own extraction: System.Drawing (libgdiplus) + Tesseract.
@@ -348,6 +352,44 @@ namespace WFInfo
         }
 
         /// <summary>
+        /// `--scan --pin-hold`: the process that owns the pins of hotkey scans.
+        /// It ends, and unpins, when its input closes (the dashboard stopped or
+        /// died) or on Ctrl-C, SIGTERM or SIGHUP. [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        private static async Task<int> HoldPinsAsync(ScanOptions options)
+        {
+            using var stop = new CancellationTokenSource();
+            Action<PosixSignalContext> onSignal = context =>
+            {
+                context.Cancel = true;
+                stop.Cancel();
+            };
+            using PosixSignalRegistration interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, onSignal);
+            using PosixSignalRegistration term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, onSignal);
+            using PosixSignalRegistration hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, onSignal);
+
+            // Only for its overlay notices; it never scans here.
+            var runner = new ScanRunner(options, null, null, null, null, null);
+            OverlayAutoPin pin = CreateOverlayPin(runner);
+            pin.RecoverAfterCrash();
+            var hold = new HotkeyPin(pin, ExtSettings.Load, (record, code, detail) =>
+            {
+                ErrorInfo info = ErrorCatalog.Get(code);
+                ErrorConsole.Print(code, detail);
+                runner.AddOverlayNotice(record, $"{info.Code} {info.Name}: {detail}");
+            });
+            var publisher = new ScanPublisher(ScanPaths.ScansDir);
+            await hold.ServeAsync(Console.In, publisher.ReadLatest, stop.Token).ConfigureAwait(false);
+            return ExitAllPassed;
+        }
+
+        private static OverlayAutoPin CreateOverlayPin(ScanRunner runner) => new OverlayAutoPin(
+            () => ExtSettings.Load().OverlayPin,
+            command => OverlayPin.RequestAsync(command, command == "list" ? null : OverlayPin.Browser),
+            runner.ReportOverlayFailure,
+            new OverlayPinMarker(Path.Combine(ScanPaths.AppDir, OverlayPinMarker.FileName)));
+
+        /// <summary>
         /// Watch mode: tail Warframe's EE.log and run a scan for every reward
         /// screen the game announces. The OCR engines, market sheet and price
         /// cache are already built by the caller, so each triggered scan is one
@@ -404,11 +446,7 @@ namespace WFInfo
             // No pin with --once: the watch ends right after the scan, so the pin
             // would go on and off at once, with two flashes of the overlay.
             // [Claude Sonnet 5.5, 2026-11-29]
-            OverlayAutoPin autoPin = options.Once ? null : new OverlayAutoPin(
-                () => ExtSettings.Load().OverlayPin,
-                command => OverlayPin.RequestAsync(command, command == "list" ? null : OverlayPin.Browser),
-                runner.ReportOverlayFailure,
-                new OverlayPinMarker(Path.Combine(ScanPaths.AppDir, OverlayPinMarker.FileName)));
+            OverlayAutoPin autoPin = options.Once ? null : CreateOverlayPin(runner);
             runner.AutoPin = autoPin;
             autoPin?.RecoverAfterCrash();
 

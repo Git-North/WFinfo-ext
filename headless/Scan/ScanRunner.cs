@@ -72,9 +72,19 @@ namespace WFInfo.Scan
             }
             Main.AddLog(head);
             if (record == null) return;
+            AddOverlayNotice(record, head);
+        }
+
+        /// <summary>
+        /// A notice about the overlay on <paramref name="record"/>'s scan. One
+        /// publisher for all of them, because it keeps a scan's earlier notices.
+        /// [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        public void AddOverlayNotice(ScanResult record, string notice)
+        {
             try
             {
-                _publisher.AddNotice(record.ScanId, head);
+                _publisher.AddNotice(record.ScanId, notice);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -116,7 +126,9 @@ namespace WFInfo.Scan
             if (settings.WarningCode != null)
             {
                 ErrorInfo info = ErrorCatalog.Get(settings.WarningCode);
-                warning = $"{info.Code} {info.Name}: the settings file is unreadable, so notifications and the overlay pin are off";
+                warning = settings.WarningDetail == ExtSettings.BadPinSeconds
+                    ? $"{info.Code} {info.Name}: {ExtSettings.BadPinSeconds}"
+                    : $"{info.Code} {info.Name}: the settings file is unreadable, so notifications and the overlay pin are off";
             }
             return RunScanAsync(TriggerWatch, twoPass: true, notify: _options.Notify && settings.Notifications, warning);
         }
