@@ -225,7 +225,7 @@ namespace WFInfo
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine("Test execution failed.");
+                await Console.Error.WriteLineAsync("Test execution failed.").ConfigureAwait(false);
                 return ErrorConsole.Fail(ex, "ocr-suite");
             }
         }
@@ -366,7 +366,7 @@ namespace WFInfo
                 if (options.LogPath == null)
                 {
                     foreach (string candidate in EeLog.CandidatePaths())
-                        Console.Error.WriteLine("  " + Redact.Path(candidate));
+                        await Console.Error.WriteLineAsync("  " + Redact.Path(candidate)).ConfigureAwait(false);
                 }
                 return ExitFatal;
             }
@@ -605,7 +605,7 @@ namespace WFInfo
                 }
                 catch (InvalidOperationException ex)
                 {
-                    Console.Error.WriteLine("Self-check failed.");
+                    await Console.Error.WriteLineAsync("Self-check failed.").ConfigureAwait(false);
                     return ErrorConsole.Fail(ex, "selfcheck");
                 }
             }
@@ -654,7 +654,7 @@ namespace WFInfo
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine("Self-check failed.");
+                await Console.Error.WriteLineAsync("Self-check failed.").ConfigureAwait(false);
                 return ErrorConsole.Fail(ex, "selfcheck");
             }
         }

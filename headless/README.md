@@ -235,7 +235,7 @@ nix run .#scan-watch -- --log /path/EE.log    # watch a specific log
 | `--once` | scan on the first trigger, then exit (implies `--watch`) |
 | `--log <path>` | EE.log to watch; default is the Steam/Proton prefix, else `$WFINFO_EE_LOG` |
 | `--wait <seconds>` | keep re-capturing until a part is recognised (default 10 in watch mode) |
-| `--cooldown <seconds>` | ignore further triggers for this long after a scan starts (default 5) |
+| `--cooldown <seconds>` | ignore further triggers for this long after a scan ends (default 5) |
 | `--two-pass` | macOS: fast pass, then deep pass on the same capture, for a manual scan |
 
 The engines, market sheet and price cache are built once at start-up, so a
@@ -330,9 +330,12 @@ and before the watch stops (Ctrl-C, SIGTERM, or SIGHUP for a closed terminal),
 it unpins a window that its own pin changed, or may have changed: after a pin
 whose answer was lost or unreadable (PLG-003, 004, 005, 010, 011, 017 or a
 `GEN-` code), it unpins too. A failed unpin is tried three times (waits of
-0.5 s and 2 s; once when Steam is gone, PLG-001/002), reported once, and tried
-again at the next screen end and at exit. At exit the watch waits at most 15 s
-for these calls.
+0.5 s and 2 s), reported once, and tried again at the next screen end and at
+exit. At exit the watch waits at most 15 s for these calls. When the answer
+says that Steam is gone (PLG-001, PLG-002) or that the window is not open
+(PLG-008), the watch forgets its pin: it deletes the marker file below and does
+not unpin later, because that could unpin a window that you pinned. A pin that
+Steam keeps after a restart then stays.
 
 Before each pin the watch writes `<app dir>/overlay-pin.json` (its process id
 and start time) and deletes it after the unpin. If it cannot write the file, it

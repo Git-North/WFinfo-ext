@@ -27,7 +27,7 @@ namespace WFInfo.Headless.Tests
         private readonly SlowMarket _market = new SlowMarket();
         private readonly EnvScope _env = new EnvScope(
             ("WFINFO_OCR_ENGINE", null), ("WFINFO_DATA_DIR", null), ("WFINFO_VISION_DEVICE", null),
-            ("WFINFO_EE_LOG", null), (MacHelper.Variable, null));
+            ("WFINFO_EE_LOG", null), (MacHelper.Variable, null), ("OVERLAY_AUTOPIN_SOCKET", "/nonexistent/wfinfo-test.sock"));
 
         public PriceBudgetTests(RewardScreen screen)
         {
@@ -51,11 +51,18 @@ namespace WFInfo.Headless.Tests
             public readonly TaskCompletionSource<bool> Release =
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             public readonly ConcurrentQueue<string> Requests = new ConcurrentQueue<string>();
+            public volatile bool FirstAnswersFail;
+            public volatile int FailUpTo;
+            public int Answered => Volatile.Read(ref _answered);
+            private int _answered;
 
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
             {
                 Requests.Enqueue(request.RequestUri.ToString());
+                int number = Requests.Count;
                 await Release.Task.WaitAsync(token);
+                Interlocked.Increment(ref _answered);
+                if (FirstAnswersFail && number <= FailUpTo) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(
@@ -155,6 +162,56 @@ namespace WFInfo.Headless.Tests
 
             Assert.True(await run.WaitAsync(Limit) == 0, console.ToString());
             Assert.Contains(ScanChoice.SourceLive, Sources(Assert.Single(History())));
+        }
+
+        private static async Task Until(Func<bool> done, ConsoleCapture console)
+        {
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (!done())
+            {
+                Assert.True(waited.Elapsed < Limit, console.ToString());
+                await Task.Delay(20);
+            }
+        }
+
+        private static int Records() => Directory.Exists(ScanPaths.ScansDir)
+            ? Directory.GetFiles(ScanPaths.ScansDir, "scan-*.json").Length : 0;
+
+        // A request outlives its scan's budget and fails later. If this fails, the
+        // next reward screen says that its own prices were not fetched.
+        // [Claude Sonnet 5.5, 2026-11-30]
+        [MacSandboxFact]
+        public async Task A_request_that_fails_after_its_scan_does_not_mark_the_next_one()
+        {
+            ScanRunner.FastPriceBudget = ScanRunner.LastPriceBudget = TimeSpan.Zero;
+            using FakeCaptureHelper fake = Capture();
+            using var console = new ConsoleCapture();
+            string log = _dir.Write("wf/EE.log", "");
+            Task<int> run = Task.Run(() => HeadlessProgram.Main(new[]
+                { "--scan", "--watch", "--cooldown", "0", "--refresh", "--no-notify", "--log", log, "--ui-scale", "0.9" }));
+            console.Out.WaitFor("trigger:");
+
+            File.AppendAllText(log, RewardLine);
+            await Until(() => Records() == 2, console);
+            await Task.Delay(500); // the first scan is over
+            int asked = _market.Requests.Count;
+            _market.FailUpTo = asked;
+            _market.FirstAnswersFail = true;
+            _market.Release.SetResult(true);
+            await Until(() => _market.Answered == asked, console);
+            await Task.Delay(500); // the failures are noted
+
+            ScanRunner.FastPriceBudget = ScanRunner.LastPriceBudget = Limit;
+            File.AppendAllText(log, RewardLine);
+            await Until(() => Records() >= 4, console);
+
+            // The one way to end an in-process watch: its next read of the log fails.
+            // Before the assert, so a failure leaves no watch running.
+            await Task.Delay(500);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(log, UnixFileMode.None);
+            await run.WaitAsync(Limit);
+
+            Assert.All(History().Skip(2), r => Assert.Null((string)r["Notice"]));
         }
 
         [Fact]
