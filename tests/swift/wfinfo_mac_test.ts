@@ -411,3 +411,27 @@ macTest("hotkey refuses a key it cannot register", async () => {
   await fails(["hotkey", "--key", "ctrl+banana"], "unknown key 'banana'");
   await fails(["hotkey", "--key", "ctrl+shift"], "names no key");
 });
+
+// ---- the time limit of these tests -------------------------------------------
+
+macTest("a helper call past its limit is stopped and named", async () => {
+  // hotkey without --fire runs until it is stopped, which makes it a hang.
+  // Keep the report out of the log, where it would read as a real hang.
+  const printed: string[] = [];
+  const log = console.error;
+  console.error = (...parts: unknown[]) => printed.push(parts.join(" "));
+  let message = "";
+  try {
+    await helper(["hotkey", ...KEY, "--quiet"], undefined, 2);
+  } catch (error) {
+    message = (error as Error).message;
+  } finally {
+    console.error = log;
+  }
+  assertStringIncludes(message, "no answer from wfinfo-mac hotkey");
+  assertStringIncludes(message, "within 2 s");
+  const report = printed.join("\n");
+  assertStringIncludes(report, "TIME LIMIT: no answer from wfinfo-mac hotkey");
+  assertStringIncludes(report, "cpu %");
+  assertStringIncludes(report, "Call graph:");
+});

@@ -251,8 +251,18 @@ func recognize(_ image: CGImage, request: RecognizeTextRequest, origin: CGPoint 
     }
 }
 
+/// Recognitions that may run at once; nil: no limit. Why 1 before macOS 26:
+/// on GitHub's macOS 15.8.2 runner 3 or more at once never returned, 1 and 2 did,
+/// and macOS 26 had no limit up to all regions (run 46374165712, 3 cores). 1 and not 2:
+/// it was the faster one there. Real macOS 15 Macs are not tested.
+/// [Claude Opus 5.5, 2026-11-30]
+let recognitionLimit: Int? = {
+    if #available(macOS 26, *) { return nil }
+    return 1
+}()
+
 /// Images `ocr` reads at the same time.
-let ocrConcurrency = 4
+let ocrConcurrency = min(4, recognitionLimit ?? 4)
 
 func runOcr(_ raw: ArraySlice<String>) async throws {
     let args = try Arguments(raw, valueFlags: ["--lang", "--device"])
@@ -686,14 +696,25 @@ func runRewards(_ raw: ArraySlice<String>) async throws {
     let tiles = a == b && !fast ? rewardTiles(crop: crop, imageWidth: image.width, screenScaling: s, uiScale: a, rewardWidth: w) : []
     let regions = [crop] + tiles
     let results = try await withThrowingTaskGroup(of: (Int, [[String: Any]]).self) { group -> [[[String: Any]]] in
-        for (index, region) in regions.enumerated() {
+        // Starts as many as recognitionLimit allows, then one more per finished
+        // one. Results keep the order of the regions. [Claude Opus 5.5, 2026-11-30]
+        func start(_ index: Int) {
+            let region = regions[index]
             group.addTask {
                 let part = index == 0 ? strip : try cropImage(image, to: region)
                 return (index, try await recognize(part, request: request, origin: region.origin))
             }
         }
+        var next = min(recognitionLimit ?? regions.count, regions.count)
+        for index in 0..<next { start(index) }
         var ordered = [[[String: Any]]](repeating: [], count: regions.count)
-        for try await (index, found) in group { ordered[index] = found }
+        for try await (index, found) in group {
+            ordered[index] = found
+            if next < regions.count {
+                start(next)
+                next += 1
+            }
+        }
         return ordered
     }
     let lines = mergeTileLines(strip: results[0], tiles: Array(zip(tiles, results.dropFirst())))

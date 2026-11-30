@@ -86,11 +86,16 @@ async function alive(pid: number): Promise<boolean> {
   return true;
 }
 
-/** True when `pid` is a zombie: `/proc` on Linux, `ps` where it is missing. */
+/** True when `pid` runs nothing: a zombie, or on Linux already reaped. */
 async function zombie(pid: number): Promise<boolean> {
-  // Linux: field 3 of /proc/<pid>/stat is the state ("Z" = zombie).
-  const stat = await Deno.readTextFile(`/proc/${pid}/stat`).catch(() => null);
-  if (stat !== null) return /^\d+ \(.*\) Z /.test(stat);
+  if (Deno.build.os === "linux") {
+    // Field 3 of /proc/<pid>/stat is the state ("Z" = zombie). No entry: init
+    // reaped the process after the signal check. Do not ask `ps` then: minimal
+    // images have none, and its spawn error is thrown past `.catch`.
+    const stat = await Deno.readTextFile(`/proc/${pid}/stat`).catch(() => null);
+    return stat === null || /^\d+ \(.*\) Z /.test(stat);
+  }
+  // macOS and other hosts without `/proc`.
   const ps = await new Deno.Command("ps", {
     args: ["-o", "stat=", "-p", `${pid}`],
     stdout: "piped",
