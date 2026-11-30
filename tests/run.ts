@@ -216,7 +216,7 @@ async function buildHelper(work: string, instrument: boolean): Promise<string> {
       ? ["-profile-generate", "-profile-coverage-mapping"]
       : ["-O"]),
     "-target",
-    `${arch}-apple-macos15.0`,
+    `${arch}-apple-macos26.0`,
     "-o",
     helper,
     at(HELPER_SOURCE),

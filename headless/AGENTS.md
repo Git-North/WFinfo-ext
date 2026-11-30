@@ -50,16 +50,16 @@ code type-checks without WPF/WinForms/Win32.
 - `macos/` — the macOS platform code (real behavior, not seams):
   `wfinfo-mac.swift` (Swift helper: `rewards`, `selfcheck`, `ocr`, `devices`,
   `displays`, `windows`, `capture`, `hotkey`, `synth`; JSON on stdout; Vision
-  through the Swift `RecognizeTextRequest`, so the minimum is macOS 15),
+  through the Swift `RecognizeTextRequest`, minimum macOS 26: macOS 15 hung in text recognition),
   `Package.swift` (SwiftPM build of the same file, tools 5.9,
-  `.macOS("15.0")`), `MacHelper.cs` (finds and runs the helper),
+  `.macOS("26.0")`), `MacHelper.cs` (finds and runs the helper),
   `OcrEngines.cs` (auto/vision/tesseract choice),
   `VisionRewardScan.cs` (the macOS reward scan, see below), `layout/` (Rust
   crate `wfinfo-layout`, a cdylib: Vision lines → reward slots; its tests run
   with `cargo test`), `NoTesseractService.cs` (no engines for Vision-only
   runs), `MacNative.cs` (libgdiplus and Tesseract links for the developer
   modes only). The csproj target `BuildMacHelper` compiles the helper
-  with `swiftc -target <arch>-apple-macos15.0` next to the runner on macOS
+  with `swiftc -target <arch>-apple-macos26.0` next to the runner on macOS
   only (swiftc ignores `MACOSX_DEPLOYMENT_TARGET`). The target
   `PublishMacHelper` copies it into the `dotnet publish` folder, also on
   macOS only.
@@ -69,12 +69,9 @@ code type-checks without WPF/WinForms/Win32.
   macOS (temporary name, then `mv`). Never add a plain `Copy` or `swiftc -o`
   straight into those folders: an in-place overwrite of a signed binary gets
   it killed ("Code Signature Invalid").
-  The helper MUST build with
-  the macOS 15 SDK (Xcode 16) as well as newer ones: code that needs a newer
-  SDK goes behind `#if compiler(>=6.2)` (Xcode 26) with a working fallback.
-  Today that is only compute-device pinning
-  (`RecognizeTextRequest.supportedComputeStageDevices`/`setComputeDevice`);
-  everything else the helper uses is macOS 14/15 API.
+  The helper is built with Xcode 26 (the macOS 26 SDK) or newer. The
+  `#if compiler(>=6.2)` fallback for compute-device pinning is from the time
+  of Xcode 16 and is no longer tested.
 - On macOS a scan writes NO temporary files: `wfinfo-mac rewards` captures
   and reads in memory and writes the capture only into `scans/` (`--save`).
   Every helper call gets its own path, `scans/capture-<pid>-<n>.png` (process

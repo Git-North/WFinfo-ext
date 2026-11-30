@@ -7,7 +7,7 @@
 //   wfinfo-mac ocr [--fast] [--correction] [--lang en-US] [--device auto|ane|cpu|gpu]
 //                  <image>... | - | --frames
 //                                        Vision text recognition (RecognizeTextRequest,
-//                                        accurate mode unless --fast; macOS 15+)
+//                                        accurate mode unless --fast)
 //   wfinfo-mac devices                   compute devices Vision offers per stage
 //   wfinfo-mac displays                  connected displays (id, frame, pixels)
 //   wfinfo-mac windows                   on-screen application windows
@@ -161,7 +161,7 @@ func stageName(_ stage: ComputeStage) -> String {
 }
 #endif
 
-/// Swift Vision text request (macOS 15+). A pinned device is set for every
+/// Swift Vision text request. A pinned device is set for every
 /// stage that lists it; stages that do not list it keep Vision's choice.
 func makeTextRequest(fast: Bool, correction: Bool, languages: [String], device: MLComputeDevice?) -> RecognizeTextRequest {
     var request = RecognizeTextRequest()

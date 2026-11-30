@@ -65,10 +65,8 @@ jobs:
   # job looks for the macOS port's Swift package first: with a Package.swift
   # under headless/, the analysis runs on macos-26 (the port's build and its
   # tests need macOS); otherwise on ubuntu-latest.
-  # Not macos-15: there a wfinfo-mac call in the first Swift test gave no answer
-  # for 29 minutes (run 46074547996), while CI on macos-26 ran the whole Swift
-  # suite for the same commit in 36 s. The cause is not known yet; ci.yml keeps
-  # a best-effort macos-15 job that names the call.
+  # Not macos-15: the helper's minimum is macOS 26, because text recognition hung
+  # there (run 46074547996; cause not proven). [Claude Opus 5.5, 2026-11-30]
   runner:
     name: Choose runner
     runs-on: ubuntu-latest
