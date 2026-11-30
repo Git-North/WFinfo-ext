@@ -43,6 +43,11 @@ export interface ExtSettings {
    * Off: this computer only. [Claude Sonnet 5.5, 2026-11-30]
    */
   lanAccess: boolean;
+  /**
+   * How long the pin of a hotkey scan stays, in seconds; unset means the
+   * runner's 15. No field on the page: set it in the file. [Claude Sonnet 5.5, 2026-11-30]
+   */
+  overlayPinSeconds?: number;
 }
 
 export const DEFAULT_SETTINGS: Readonly<ExtSettings> = Object.freeze({
@@ -60,6 +65,10 @@ export interface SettingsRead {
   /** A few words on why (never a path or the file text), else null. */
   detail: string | null;
 }
+
+/** The detail of the one warning that keeps the switches (ExtSettings.cs). */
+export const BAD_PIN_SECONDS =
+  "overlayPinSeconds is not a whole number from 5 to 120, so 15 is used";
 
 /** Largest settings file or request body read, in bytes. */
 const MAX_BYTES = 16 * 1024;
@@ -100,6 +109,22 @@ export function parseSettings(text: string): SettingsRead {
     }
     settings[key] = value;
   }
+  // A bad time alone keeps the switches, as in ExtSettings.cs: a wrong number
+  // must not turn the pin off. [Claude Sonnet 5.5, 2026-11-30]
+  if ("overlayPinSeconds" in obj) {
+    const seconds = obj.overlayPinSeconds;
+    if (
+      typeof seconds !== "number" || !Number.isInteger(seconds) ||
+      seconds < 5 || seconds > 120
+    ) {
+      return {
+        settings,
+        warning: SETTINGS_UNREADABLE,
+        detail: BAD_PIN_SECONDS,
+      };
+    }
+    settings.overlayPinSeconds = seconds;
+  }
   return { settings, warning: null, detail: null };
 }
 
@@ -131,6 +156,8 @@ export function serializeSettings(settings: ExtSettings): string {
       notifications: settings.notifications,
       overlayPin: settings.overlayPin,
       lanAccess: settings.lanAccess,
+      // Unset is left out, so a file without it stays as before.
+      overlayPinSeconds: settings.overlayPinSeconds,
     })
   }\n`;
 }

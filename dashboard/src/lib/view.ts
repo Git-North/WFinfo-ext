@@ -13,6 +13,7 @@ import type { LiveStats } from "./wfm.ts";
 import { priceChartSvg } from "./charts.ts";
 import type { ScanTargetOptions, TargetOption } from "./targets.ts";
 import {
+  BAD_PIN_SECONDS,
   DEFAULT_SETTINGS,
   SETTINGS_FILE,
   type SettingsRead,
@@ -685,7 +686,11 @@ export function settingsFormHtml(read: SettingsRead): string {
     escapeHtml(read.warning)
   } Scroll: the settings file could not be used (${
     escapeHtml(read.detail ?? "unknown reason")
-  }), so every switch is off. Save to write a new file.
+  })${
+    read.detail === BAD_PIN_SECONDS
+      ? ". Save to write a new file."
+      : ", so every switch is off. Save to write a new file."
+  }
     </strong>
   </div>`;
 

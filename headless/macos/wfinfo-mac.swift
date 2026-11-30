@@ -1119,6 +1119,9 @@ func triggerScan() {
     var request = URLRequest(url: HotkeyState.url, timeoutInterval: 200)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Accept")
+    // Marks a hotkey scan: the dashboard pins the overlay for those only
+    // (dashboard/src/lib/pinhold.ts). [Claude Sonnet 5.5, 2026-11-30]
+    request.setValue("hotkey", forHTTPHeaderField: "X-WFInfo-Trigger")
     URLSession.shared.dataTask(with: request) { data, response, error in
         DispatchQueue.main.async {
             HotkeyState.busy = false

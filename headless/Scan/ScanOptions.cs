@@ -93,6 +93,12 @@ namespace WFInfo.Scan
         /// </summary>
         public bool TwoPass { get; private set; }
 
+        /// <summary>
+        /// No scan: hold the pins of hotkey scans. The dashboard starts this and
+        /// writes one scan id per line (HotkeyPin). [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        public bool PinHold { get; private set; }
+
         /// <summary>Explicit EE.log path; null auto-detects the Proton prefix.</summary>
         public string LogPath { get; private set; }
 
@@ -172,6 +178,9 @@ namespace WFInfo.Scan
                         break;
                     case "--once":
                         options.Once = true;
+                        break;
+                    case "--pin-hold":
+                        options.PinHold = true;
                         break;
                     case "--two-pass":
                         options.TwoPass = true;

@@ -10,9 +10,10 @@ namespace WFInfo.Scan
     /// WFInfo-ext's own settings: &lt;app dir&gt;/wfinfo-ext-settings.json,
     /// {"version":1,"notifications":false,"overlayPin":false}. Only the
     /// dashboard writes it (temporary file, then rename); the runner only reads
-    /// it, at the watch start and at each watch trigger, so a change applies
-    /// without a restart. Manual scans do not read it, so they do not warn
-    /// about a broken file. [Claude Sonnet 5.5, 2026-11-29]
+    /// it, at the watch start, at each watch trigger and in the hotkey pin holder
+    /// (`--pin-hold`), so a change applies without a restart. A manual scan's own
+    /// process does not read it, so it does not warn about a broken file.
+    /// [Claude Sonnet 5.5, 2026-11-30]
     /// </summary>
     /// <remarks>
     /// Rules (the dashboard's src/lib/settings.ts uses the same ones):
@@ -34,8 +35,10 @@ namespace WFInfo.Scan
         /// <summary>Catalog code for an unreadable or invalid settings file (errors/catalog.json).</summary>
         public const string UnreadableCode = "SET-001";
 
-        private ExtSettings(bool notifications, bool overlayPin, string warningCode, string warningDetail)
+        private ExtSettings(bool notifications, bool overlayPin, string warningCode, string warningDetail,
+            int overlayPinSeconds = DefaultOverlayPinSeconds)
         {
+            OverlayPinSeconds = overlayPinSeconds;
             Notifications = notifications;
             OverlayPin = overlayPin;
             WarningCode = warningCode;
@@ -47,6 +50,20 @@ namespace WFInfo.Scan
 
         /// <summary>Pin the overlay window through the Millennium plugin after a scan with names (default off).</summary>
         public bool OverlayPin { get; }
+
+        /// <summary>
+        /// How long the pin of a hotkey scan stays, 5 to 120 seconds. A bad value
+        /// gives the default and <see cref="WarningCode"/>, and keeps the switches:
+        /// a wrong number must not turn the pin off. [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        public int OverlayPinSeconds { get; }
+
+        public const int DefaultOverlayPinSeconds = 15;
+        private const int MinOverlayPinSeconds = 5;
+        private const int MaxOverlayPinSeconds = 120;
+
+        /// <summary>The detail of the one warning that keeps the switches.</summary>
+        public const string BadPinSeconds = "overlayPinSeconds is not a whole number from 5 to 120, so 15 is used";
 
         /// <summary>
         /// "SET-001" when the file exists but could not be used (the switches are
@@ -138,7 +155,12 @@ namespace WFInfo.Scan
                 return Unreadable("a switch is not true or false");
             }
 
-            return new ExtSettings(notifications, overlayPin, null, null);
+            if (!TryReadPinSeconds(settings, out int seconds))
+            {
+                return new ExtSettings(notifications, overlayPin, UnreadableCode, BadPinSeconds);
+            }
+
+            return new ExtSettings(notifications, overlayPin, null, null, seconds);
         }
 
         private static bool IsVersionOne(JToken version)
@@ -174,6 +196,26 @@ namespace WFInfo.Scan
                 return false;
             }
             value = token.Value<bool>();
+            return true;
+        }
+
+        /// <summary>
+        /// A missing time is the default; 30.0 counts as 30, as in the dashboard,
+        /// where JSON has one number type. A huge integer is not a double or a
+        /// long here, so it fails the match. [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        private static bool TryReadPinSeconds(JObject settings, out int seconds)
+        {
+            seconds = DefaultOverlayPinSeconds;
+            JToken token = settings["overlayPinSeconds"];
+            if (token == null) return true;
+            object raw = (token as JValue)?.Value;
+            if (!(raw is long || raw is double)) return false;
+            double number = Convert.ToDouble(raw, System.Globalization.CultureInfo.InvariantCulture);
+            // A fraction is refused. Why "<": the same for a number in range, and no
+            // exact floating point comparison (Sonar S1244). [Claude Opus 5.5, 2026-11-30]
+            if (number < MinOverlayPinSeconds || number > MaxOverlayPinSeconds || Math.Floor(number) < number) return false;
+            seconds = (int)number;
             return true;
         }
 

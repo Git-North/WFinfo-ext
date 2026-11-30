@@ -83,6 +83,7 @@ import { failureCode, Scanner } from "./lib/scanner.ts";
 import { listenAddresses, ownHostNames, serveOn } from "./lib/listen.ts";
 import { dashboardFailure } from "./lib/errors.ts";
 import { defaultScanCommand, macHelperPath } from "./lib/platform.ts";
+import { fromHotkey, hotkeyScanId, PinHolder } from "./lib/pinhold.ts";
 import { apiSettings, readSettings, settingsRoute } from "./lib/settings.ts";
 import {
   denoRunner,
@@ -147,6 +148,7 @@ function isFile(path: string): boolean {
 }
 
 const scanner = new Scanner({ command: scanCommand });
+const pinHolder = new PinHolder(scanCommand);
 /** With LAN access on, this machine's other names pass the Host check. */
 let ownNames: string[] = [];
 const SCAN_REMOTE = ["1", "true", "yes"].includes(
@@ -791,7 +793,11 @@ async function scanRun(
       return refused(400, message);
     }
 
+    const startedMs = Date.now();
     const outcome = await scanner.run(choice.capture.args);
+    if (outcome.status === "ok" && fromHotkey(req)) {
+      await holdPin(startedMs);
+    }
     const seconds = (outcome.durationMs / 1000).toFixed(1);
     const message = outcome.status === "ok"
       ? `Scan complete in ${seconds} s. Capture: ${choice.capture.label}.`
@@ -825,6 +831,24 @@ async function scanRun(
     );
   } finally {
     scanStarting = false;
+  }
+}
+
+/**
+ * After a hotkey scan with names, with the pin setting on: hand the scan to the
+ * pin holder. A failure here never changes the scan's answer.
+ * [Claude Sonnet 5.5, 2026-11-30]
+ */
+async function holdPin(sinceMs: number): Promise<void> {
+  try {
+    if (!(await readSettings(APP_DIR)).settings.overlayPin) return;
+    const scanId = await hotkeyScanId(SCAN_FILE, sinceMs);
+    if (scanId !== null) await pinHolder.send(scanId);
+  } catch (err) {
+    const reason = err instanceof Error ? err.name : "unknown error";
+    console.error(
+      `DSH-001 Beacon: the overlay pin was not started (${reason})`,
+    );
   }
 }
 
@@ -1079,4 +1103,4 @@ if (import.meta.main) {
   }
 }
 
-export { handler };
+export { handler, pinHolder };

@@ -339,7 +339,8 @@ code type-checks without WPF/WinForms/Win32.
 - The feature is off by default. The wrapper reads no setting: its caller
   checks `overlayPin` in `wfinfo-ext-settings.json`.
 - `Scan/OverlayAutoPin.cs` is the only caller in the scan flow: watch scans
-  only (not with `--once`), pin on `ScanNews.FoundNewNames` per reward screen,
+  only (not with `--once`; a hotkey scan goes through `Scan/HotkeyPin.cs`, which
+  reuses it), pin on `ScanNews.FoundNewNames` per reward screen,
   unpin on `EeLog.MatchRewardEnd` and before the watch ends. Keep these rules:
   `list` before every pin, and no pin when `browser` is pinned; the state is
   Unknown from before the pin until its answer, and stays so after an answer
