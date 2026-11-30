@@ -67,7 +67,11 @@ what to do. An error without an entry gets a generated code (see below).
   whole text is dropped.
 - Swift helper: `Failure(text, code:)` prints `[<CODE>] text`.
 - Rust layout: LAY-001 for a missing, null, non-object or field-less
-  (`width`, `height`, `lines`) helper answer; LAY-002 for anything else.
+  (`width`, `height`, `lines`) helper answer; LAY-003 for a `width` or
+  `height` that is not a number above 0; LAY-004 for `lines` that is not a
+  list; LAY-005 when no entry of a non-empty `lines` has a text and a box;
+  LAY-006 for a helper `error` with no lines; LAY-002 for anything else.
+  Missing input is never an answer with no slots: that means no rewards.
 - Dashboard: `dashboard/src/lib/errors.ts`.
 
 ## Verification

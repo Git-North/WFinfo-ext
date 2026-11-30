@@ -13,15 +13,17 @@
 //!   `notes` and `scaleScores`. On failure it is
 //!   `{"error": {"code": "LAY-001" | "LAY-002", "message": "..."}}` (codes in
 //!   errors/catalog.json): LAY-001 when `helper` is missing, null, not an
-//!   object, or lacks `width`, `height` or `lines`; LAY-002 for anything else
-//!   (bad JSON, missing constants, non-UTF-8 or null input, a caught panic).
+//!   object, or lacks `width`, `height` or `lines`; LAY-003 to LAY-006 when
+//!   one of its values is missing or unreadable (see `unreadable_input`);
+//!   LAY-002 for anything else (bad JSON, missing constants, non-UTF-8 or null
+//!   input, a caught panic).
 //! - `wfinfo_layout_free(char *)`: frees a string `wfinfo_layout` returned.
 
 mod dotnet;
 mod layout;
 mod letters;
 
-use layout::{LayoutLine, RewardLayoutResult, RewardSlot, analyze, parse_lines};
+use layout::{LayoutLine, RewardLayoutResult, RewardSlot, analyze, is_readable_line, parse_lines};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ffi::{CStr, CString, c_char};
@@ -79,14 +81,21 @@ fn result_json(r: &RewardLayoutResult<'_>) -> Value {
 pub const INPUT_INVALID: &str = "LAY-001";
 /// Catalog code: any other layout failure.
 pub const LAYOUT_FAILED: &str = "LAY-002";
+/// Catalog code: the image size is not two numbers above 0.
+const SIZE_UNREADABLE: &str = "LAY-003";
+/// Catalog code: `lines` is not a list.
+const LINES_NOT_A_LIST: &str = "LAY-004";
+/// Catalog code: `lines` has entries and none can be read.
+const NO_LINE_READABLE: &str = "LAY-005";
+/// Catalog code: the helper reported an error and sent no lines.
+const HELPER_ERROR: &str = "LAY-006";
 
 fn error_json(code: &str, message: &str) -> String {
     json!({ "error": { "code": code, "message": message } }).to_string()
 }
 
 /// Why `helper` cannot be laid out, or `None` when it has the needed fields.
-/// Present fields with odd values (a negative width) are not an error: the
-/// layout answers them with a note, as the C# version did.
+/// Their values are checked by [`unreadable_input`], not here.
 fn helper_problem(helper: Option<&Value>) -> Option<String> {
     let object = match helper {
         None => return Some("no helper answer in the input".to_string()),
@@ -108,7 +117,58 @@ fn helper_problem(helper: Option<&Value>) -> Option<String> {
     Some(message)
 }
 
-/// The whole step on UTF-8 JSON text: the C ABI is a thin shell around this.
+/// The code and message for a helper answer that has the fields but whose
+/// values the layout could only answer with "no slots", which looks like a
+/// screen without rewards; else `None`. `lines: []` is such a screen, and one
+/// readable line is enough to run the layout.
+///
+/// Why not inside [`layout_json`]: it keeps the answers of the C# version, and
+/// the recorded parity cases include unreadable image sizes.
+/// [Claude Sonnet 5.5, 2026-11-30]
+fn unreadable_input(input: &str) -> Option<(&'static str, String)> {
+    let value: Value = serde_json::from_str(input).ok()?;
+    let helper = value.get("helper")?;
+    if helper_problem(Some(helper)).is_some() {
+        return None; // LAY-001, from the layout itself
+    }
+    let above_zero = |key: &str| helper.get(key).and_then(Value::as_f64) > Some(0.0);
+    if !above_zero("width") || !above_zero("height") {
+        let message = "the helper answer has no readable image size (width and height must be numbers above 0)";
+        return Some((SIZE_UNREADABLE, message.to_string()));
+    }
+    let Some(lines) = helper.get("lines").and_then(Value::as_array) else {
+        let message = "the helper answer's lines value is not a list";
+        return Some((LINES_NOT_A_LIST, message.to_string()));
+    };
+    if !lines.is_empty() {
+        if lines.iter().any(is_readable_line) {
+            return None;
+        }
+        let message = format!(
+            "none of the {} text lines in the helper answer can be read (each needs text and a box)",
+            lines.len()
+        );
+        return Some((NO_LINE_READABLE, message));
+    }
+    let error = helper.get("error").and_then(Value::as_str)?.trim();
+    if error.is_empty() {
+        return None;
+    }
+    let message = format!("the helper reported an error and sent no text lines: {error}");
+    Some((HELPER_ERROR, message))
+}
+
+/// The layout of one helper answer as the runner gets it: an error for
+/// unreadable input, else [`layout_json`]. [Claude Sonnet 5.5, 2026-11-30]
+fn checked_layout_json(input: &str) -> String {
+    match unreadable_input(input) {
+        Some((code, message)) => error_json(code, &message),
+        None => layout_json(input),
+    }
+}
+
+/// The layout itself on UTF-8 JSON text. The C ABI checks the input first
+/// (`checked_layout_json`). [Claude Sonnet 5.5, 2026-11-30]
 pub fn layout_json(input: &str) -> String {
     let value: Value = match serde_json::from_str(input) {
         Ok(value) => value,
@@ -153,7 +213,7 @@ pub unsafe extern "C" fn wfinfo_layout(json: *const c_char) -> *mut c_char {
         // SAFETY: the caller promises a valid NUL-terminated string (see above).
         let bytes = unsafe { CStr::from_ptr(json) }.to_bytes();
         match std::str::from_utf8(bytes) {
-            Ok(text) => layout_json(text),
+            Ok(text) => checked_layout_json(text),
             Err(_) => error_json(LAYOUT_FAILED, "input is not UTF-8"),
         }
     })

@@ -230,10 +230,11 @@ namespace WFInfo.MacOS
                 return attempt;
             }
 
-            attempt.Source = answer["source"]?.ToString();
-            attempt.Width = answer["width"]?.Value<int>() ?? 0;
-            attempt.Height = answer["height"]?.Value<int>() ?? 0;
-            attempt.SavedPng = answer["saved"]?.Type == JTokenType.String ? answer["saved"].ToString() : null;
+            // Only an object has fields. Why: any other answer must still reach the
+            // layout, which names what is wrong with it. [Claude Sonnet 5.5, 2026-11-30]
+            var fields = answer as JObject;
+            attempt.Source = fields?["source"]?.ToString();
+            attempt.SavedPng = fields?["saved"]?.Type == JTokenType.String ? fields["saved"].ToString() : null;
             if (attempt.SavedPng != savePath) DeleteCapture(savePath); // never leave an untracked file
 
             JObject layout;
@@ -257,6 +258,11 @@ namespace WFInfo.MacOS
                 return attempt;
             }
 
+            // Read only after the layout accepted the answer. Why: reading an
+            // unreadable size throws, and the scan would get a generated code in
+            // place of the layout's. [Claude Sonnet 5.5, 2026-11-30]
+            attempt.Width = answer["width"].Value<int>();
+            attempt.Height = answer["height"].Value<int>();
             attempt.UiScale = layout["uiScale"]?.Value<double>() ?? 0;
             attempt.UiScaleEstimated = layout["uiScaleEstimated"]?.Value<bool>() ?? false;
             foreach (JToken note in layout["notes"] as JArray ?? new JArray())

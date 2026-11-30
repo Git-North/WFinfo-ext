@@ -541,6 +541,21 @@ fn best_subset(centres: &[f64], grid: &[f64]) -> Vec<usize> {
     search.best
 }
 
+/// True when an entry of `lines` has what [`parse_lines`] reads: a text string
+/// and a box of four numbers. Blank text or no height is readable (and skipped
+/// there). [Claude Sonnet 5.5, 2026-11-30]
+pub(crate) fn is_readable_line(item: &Value) -> bool {
+    item.get("text").is_some_and(Value::is_string) && box_numbers(item.get("box")).is_some()
+}
+
+/// `x`, `y`, `width` and `height` of a box, or `None` when one is not a number.
+/// Why shared: the check above and the parser must agree on what a box is.
+/// [Claude Sonnet 5.5, 2026-11-30]
+fn box_numbers(bx: Option<&Value>) -> Option<[f64; 4]> {
+    let field = |name: &str| num(bx.and_then(|b| b.get(name)));
+    Some([field("x")?, field("y")?, field("width")?, field("height")?])
+}
+
 /// Reads the helper's `lines`: text (cleaned), confidence and box. A line with
 /// no text, a missing box value or a non-positive height is skipped.
 pub fn parse_lines(token: Option<&Value>) -> Vec<LayoutLine> {
@@ -554,11 +569,7 @@ pub fn parse_lines(token: Option<&Value>) -> Vec<LayoutLine> {
             .get("text")
             .and_then(Value::as_str)
             .map_or_else(String::new, clean);
-        let bx = o.get("box");
-        let field = |name: &str| num(bx.and_then(|b| b.get(name)));
-        let (Some(x), Some(y), Some(width), Some(height)) =
-            (field("x"), field("y"), field("width"), field("height"))
-        else {
+        let Some([x, y, width, height]) = box_numbers(o.get("box")) else {
             continue;
         };
         if text.is_empty() || height <= 0.0 {
