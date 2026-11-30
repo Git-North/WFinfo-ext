@@ -164,6 +164,9 @@ namespace WFInfo.Scan
             }
 
             _publisher.DeleteStalePending();
+            // A request that an earlier scan stopped waiting for may have failed
+            // since; that code is not this scan's. [Claude Sonnet 5.5, 2026-11-30]
+            _cache.TakeFailureCode();
             // Why through the publisher, not record.Notice: later paths overwrite
             // that field, the publisher adds its notices to every record of the
             // scan. [Claude Sonnet 5.5, 2026-11-29]
