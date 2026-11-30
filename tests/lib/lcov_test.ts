@@ -2,7 +2,12 @@ import {
   assertEquals,
   assertStringIncludes,
 } from "../../dashboard/src/lib/testutil.ts";
-import { lineTotals, parseLcov, toSonarGeneric } from "./lcov.ts";
+import {
+  lineTotals,
+  parseLcov,
+  toSonarGeneric,
+  trimTrailingSlashes,
+} from "./lcov.ts";
 
 const REPORT = [
   "SF:/repo/a/<b>.swift",
@@ -54,4 +59,11 @@ Deno.test("totals count covered lines of the chosen files", () => {
     covered: 0,
     total: 1,
   });
+});
+
+Deno.test("only trailing slashes are removed", () => {
+  assertEquals(
+    ["a/b//", "a/b", "//", ""].map(trimTrailingSlashes),
+    ["a/b", "a/b", "", ""],
+  );
 });

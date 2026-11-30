@@ -59,6 +59,20 @@ jobs:
           WFINFO_DATA_DIR: ${{ runner.temp }}/wfinfo-data
         run: nix develop -c dotnet run --project headless -- --selfcheck
 
+      # The fork's tests (tests/AGENTS.md). Deno for the runner script.
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+
+      # Outside nix develop: the runner's own rustup and linker, so build
+      # scripts and rustc use the same C library. rust-toolchain.toml picks the
+      # compiler version.
+      - name: Tests (test tooling, Rust)
+        run: deno run -A tests/run.ts scripts rust
+
+      - name: Tests (.NET)
+        run: nix develop -c deno run -A tests/run.ts dotnet
+
   dashboard:
     name: Dashboard (Deno gates)
     runs-on: ubuntu-latest
@@ -128,6 +142,11 @@ jobs:
             echo "No Package.swift under headless/ - skipped."
           fi
 
+      # The fork's tests (tests/AGENTS.md). The swift suite needs macOS (Apple
+      # Vision) and holds the rewards regression; it skips on other hosts.
+      - name: Tests (test tooling, Rust, Swift helper, .NET)
+        run: deno run -A tests/run.ts scripts rust swift dotnet
+
       - name: Dashboard gates
         working-directory: dashboard
         run: |
@@ -135,6 +154,26 @@ jobs:
           deno check src
           deno lint
           deno test -A src
+
+  # The helper's minimum is macOS 15. Why its own job: three or more text
+  # recognitions at once never returned on this runner, so the helper runs one
+  # at a time there (run 46374165712). [Claude Opus 5.5, 2026-11-30]
+  macos15-helper:
+    name: macOS 15 Swift helper
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+
+      # Builds the helper from source (no .NET needed) and runs tests/swift.
+      - name: Swift helper tests
+        run: deno run -A tests/run.ts swift
 
   # Best effort: Linux and macOS are required, Windows is a bonus. A failure
   # here does not fail the workflow (continue-on-error). Every build step runs
