@@ -96,6 +96,26 @@ capture plus the OCR — about a second once the cache is warm.
 
 The complete option list and the record schema are in `headless/README.md`.
 
+### Item data update
+
+As the Windows app does, WFInfo updates the item data when it starts.
+Automatic scanning updates it before it starts to watch, and the dashboard
+updates it when it starts. A single scan does not: a key press must not wait
+for a download.
+
+```bash
+nix run .#scan -- --update-data           # update now
+nix run .#scan -- --update-data --force   # download all of it again
+```
+
+On macOS, use `dotnet run --project headless -- --update-data`.
+
+As in the Windows app, an update without `--force` can keep data that is less
+than 12 hours old, and when a source does not answer, the lists that arrived
+are saved. This fork then shows `NET-003`. One difference: this fork never
+saves the placeholder price 999 for an item with no known price. See
+`headless/README.md`, "Item data update".
+
 ## Warframe Info dashboard
 
 `dashboard/` is a Deno web server. It shows the WFInfo logs, the OCR runs, the
@@ -127,8 +147,20 @@ The dev stack prints the dashboard address it chose. It takes the first free
 port from 8000 up, so a service that already holds 8000 does not stop it. Set
 `PORT` to pin the port; a busy `PORT` is then a start error.
 
-The dashboard reads the WFInfo data directory and never writes to it. On Linux
-the data directory is `~/.config/WFInfo`.
+The dashboard reads the WFInfo data directory. The one file it writes there is
+its settings file. On Linux the data directory is `~/.config/WFInfo`.
+
+At its start the dashboard runs the runner's item data update. The market
+prices page shows the date of the data, a **Reload data** button, and the error
+code after a failed update. Automatic scanning that already runs keeps its
+loaded data: start it again to use the new data.
+
+The dashboard server runs with only the Deno permissions it needs, not with all
+of them. A program it starts for a scan (`dotnet`, `nix`, `wfinfo-mac`) runs
+outside those limits. A scan that times out can leave `wfinfo-mac` running,
+because the dashboard may stop only the program it started. See
+[Permissions](dashboard/README.md#permissions), also for the `WFINFO_SCAN_CMD`
+format (a JSON array; a shell line no longer works).
 
 ### Choose the captured display or window
 

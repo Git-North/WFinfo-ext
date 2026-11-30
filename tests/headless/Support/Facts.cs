@@ -43,6 +43,12 @@ namespace WFInfo.Headless.Tests
         public NotMacFactAttribute() => Skip = OperatingSystem.IsMacOS() ? "not for macOS" : null;
     }
 
+    /// <summary><see cref="SandboxFactAttribute"/> for a theory. [Claude Sonnet 5.5, 2026-11-30]</summary>
+    public sealed class SandboxTheoryAttribute : TheoryAttribute
+    {
+        public SandboxTheoryAttribute() => Skip = Needs.Sandbox;
+    }
+
     /// <summary>Writes into the app-data folder, which must be the sandbox.</summary>
     public sealed class SandboxFactAttribute : FactAttribute
     {

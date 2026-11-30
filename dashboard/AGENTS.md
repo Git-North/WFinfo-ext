@@ -16,25 +16,33 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
 
 - `deno.json` — tasks (`start`, `dev`, `check`, `test`, `fmt`, `lint`) and
   fmt/lint exclusions (AGENTS.md, README.md, `src/static`).
+- `src/launch.ts` — starts `src/main.ts` with the permissions below
+  (`--watch` restarts on a source change, `--print-flags` prints them).
+- `src/lib/permissions.ts` — the one definition of the server's Deno flags.
 - `src/main.ts` — HTTP server: routing (including `/scan`, `POST /scan/run`,
   `/api/scan` (`?view=overlay` for the overlay body), `/api/scan/targets`,
   `/scan/screenshot`, `/overlay`, the `/api/scan/events` event stream,
-  `/api/logs/events`, `POST /settings` and `/api/settings`), env config (`PORT`,
+  `/api/logs/events`, `POST /settings` and `/api/settings`, `POST
+  /data/reload`), env config (`PORT`,
   `WFINFO_DATA_DIR`, `WFINFO_GOVUK_DIR`, `WFINFO_CACHE_DIR`, `WFINFO_SCAN_CMD`,
   `WFINFO_SCAN_ROOT`, `WFINFO_SCAN_REMOTE`, `WFINFO_MAC_HELPER`), file
   reading, API endpoints.
-- `src/lib/scanner.ts` — one scan run at a time: spawn the configured command
-  with the per-run capture arguments in its own process group, kill the group
-  at the deadline or on server shutdown, report status/exit code/output.
+- `src/lib/scanner.ts` — one scan run at a time: start the configured program
+  with the per-run capture arguments (`startScan`), stop that program at the
+  deadline or on server shutdown (`stopScan`: SIGTERM, then SIGKILL), report
+  status/exit code/output. Any other code that starts the scan uses both.
+- `src/lib/dataupdate.ts` — the item data update (`DataUpdater`): runs the
+  runner's `--update-data` through `Scanner`, keeps the code of a failed run.
 - `src/lib/targets.ts` — what a scan can capture on this host: `wlr-randr`
   displays, `mmsg get all-clients` window frames (mango IPC), `wlrctl toplevel
   list` names as a fallback, and the choice → `--output`/`--region` mapping.
   On macOS: `wfinfo-mac displays`/`windows` (the headless Swift helper), and the
   choice → `--output <display id>`/`--window <window id>` mapping. Also the
   loopback check (`remoteClient`) that guards the lists and the scan run.
-- `src/lib/platform.ts` — per-OS defaults: the scan command (`nix run` on
-  Linux; `dotnet` with the prebuilt runner DLL, else `dotnet run`, on macOS)
-  and the `wfinfo-mac` path.
+- `src/lib/platform.ts` — per-OS defaults: the scan command as program,
+  arguments and env (`nix run` on Linux; `dotnet` with the prebuilt runner
+  DLL, else `dotnet run`, on macOS), the data update command, the
+  `WFINFO_SCAN_CMD` reader, the checkout search, the `wfinfo-mac` path, and `DASHBOARD_ENV`.
 - `src/lib/settings.ts` — `wfinfo-ext-settings.json`: read rules, the
   atomic write, and the `POST /settings` / `GET /api/settings` routes.
 - `src/lib/fsdata.ts` — app-data dir resolution (mirrors headless
@@ -53,7 +61,8 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
 - `src/lib/recent.ts` — reward-screen event extraction from log lines
   ("…, detected choice: N").
 - `src/lib/items.ts` — market DB parsing: `market_items.json` slug catalog,
-  `market_data.json` price sheet, joins and lookups.
+  `market_data.json` price sheet, joins and lookups. A negative plat is no
+  price (the runner writes -1 for an unknown one).
 - `src/lib/wfm.ts` — live warframe.market statistics (public v1 endpoint),
   in-process TTL cache.
 - `src/lib/charts.ts` — pure inline-SVG price chart (GOV.UK palette).
@@ -74,6 +83,38 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
 
 ## Local Contracts
 
+- Permissions: never start the server with `-A`. `deno task start`, `deno task
+  dev` and both flake apps run `src/launch.ts`, which takes its flags from
+  `src/lib/permissions.ts`. A new file, host, program or system call goes
+  there; a new environment variable goes into `DASHBOARD_ENV`
+  (`src/lib/platform.ts`). Read single variables, never
+  `Deno.env.toObject()` in the server. Add a line to
+  `tests/dashboard/permissions_test.ts` for each new access: `deno test -A`
+  cannot see a missing permission.
+- Flags: `--no-prompt`; read: `src/static`, the checkout marker
+  (`headless/WFInfo.Headless.csproj` under the working directory and the
+  repository), the runner DLL, the app dir, the GOV.UK cache; write: the app
+  dir and the GOV.UK cache; net: `127.0.0.1` and `::1` on `PORT`,
+  `unpkg.com:443`, `api.warframe.market:443`, and `0.0.0.0:PORT` only when
+  `lanAccess` is on at start; env: `DASHBOARD_ENV`; run: the scan program,
+  `wfinfo-mac` (macOS) or the installed `LINUX_TOOLS`, never `kill`; sys:
+  host name and network interfaces, only with `lanAccess`.
+- What the flags do not limit: a started program (`dotnet`, `nix`,
+  `wfinfo-mac`, a `WFINFO_SCAN_CMD` program) runs outside Deno's limits. The
+  run list limits which program starts, not its arguments or env; `dotnet` and
+  `nix` can run any code, also files the dashboard wrote. So the flags limit
+  what a bug in the server can touch; they do not hold back code that runs
+  inside it. Deno checks a path as written, so a symlink in an allowed folder
+  leads where it points. `src/launch.ts` itself has env, read and unlimited
+  run access: give it no request input.
+- Deno 2.9 facts behind the code: `Deno.kill` on another process needs
+  unlimited run access (`ChildProcess.kill` does not, and reaches that one
+  process only); any `LD_*` or `DYLD_*` variable blocks every start
+  under a limited run list, so the launcher removes them (`nix develop` sets
+  `LD_LIBRARY_PATH`); a comma in a path cannot be escaped, so the launcher
+  refuses it; `--allow-env` for a name allows reading and setting it.
+- After a change of the LAN switch, stop and start the dashboard. A `--watch`
+  restart keeps the old permissions; the server then stays local and says so.
 - Zero runtime dependencies: no remote or package imports anywhere in
   `src/`. Network access is confined to `src/lib/wfm.ts` (warframe.market) and
   `src/lib/govuk.ts` (unpkg asset mirror). Tests never touch the network, which
@@ -102,10 +143,25 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
 - The logo asset is the user's brand mark; do not replace it with the GOV.UK
   crown crest.
 - A scan run is the headless runner, never a dashboard re-implementation:
-  `/scan/run` spawns `WFINFO_SCAN_CMD` (default: the flake's scan app at the
-  checkout that holds `headless/`, `--no-notify`; on macOS `dotnet` runs that
-  checkout's runner, see `src/lib/platform.ts`). The runner owns every file a
-  scan writes (`scans/`, `price_cache.json`).
+  `/scan/run` starts the scan program without a shell (default: the flake's
+  scan app at the checkout that holds `headless/`, `--no-notify`; on macOS
+  `dotnet` runs that checkout's runner, see `src/lib/platform.ts`).
+  `WFINFO_SCAN_CMD` replaces it: a JSON array of strings, the program and then
+  its arguments. Any other text stops the start. The capture arguments are
+  added at the end; with a shell on purpose write
+  `["sh","-c","my-scan \"$@\"","sh"]`. No web request chooses the program.
+  The runner owns every file a scan writes (`scans/`, `price_cache.json`).
+- Item data update: the runner does it; the dashboard writes no data file.
+  The start runs `--update-data` once, in the background, and never waits for
+  it. `POST /data/reload` runs `--update-data --force` and answers when it
+  ends: a form gets 303 to `/wfmarket`; JSON gets `{ok, code}` with 200, or 502
+  after a failure; 409 while an update runs or with no update command. It has
+  the same guards as `POST /scan/run` (`postRefusal` in `src/main.ts`). The
+  command is `defaultUpdateCommand`: the same program as the default scan, so
+  it needs no new permission. Keep it so. With `WFINFO_SCAN_CMD` there is no
+  update command. The page shows the `timestamp` of `market_data.json` and the
+  code of the last failed update (the runner's code, else NET-003). The server
+  stops a running update as it stops a scan.
 - The dashboard writes one file in the data dir, and nothing else:
   `<app dir>/wfinfo-ext-settings.json`, only through `POST /settings` in
   `src/lib/settings.ts`. Why: the switches ("Notify on automatic scans", "Pin
@@ -130,19 +186,24 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
   `warning` (`SET-001` or null).
 - One scan at a time: a second request while a run is in flight is answered
   `409`, never queued — two runs would capture the screen twice and race on the
-  scan record. A run past its deadline (180 s) is killed and reported as
+  scan record. A run past its deadline (180 s) is stopped and reported as
   `timeout`.
-- Kill the process group, never only `sh`: the command runs detached (own
-  session and group, POSIX), and the deadline sends SIGKILL to the negative
-  pid. Children that survive keep the output pipes open. dash (Debian/Ubuntu
-  `/bin/sh`) forks even a single command, and `nix run` always starts
-  `dotnet`. The group is out of reach of the terminal's signals, so `main.ts`
-  stops the run on SIGHUP, SIGINT, SIGQUIT, SIGTERM and `unload`. On Windows
-  the command is not detached and only the direct child is killed.
-- The run ends when `sh` exits. Output that arrives after that is read for
-  at most 1 s: a process that left the group (its own `setsid`) and kept the
-  pipes cannot hold the scanner. Processes that closed the pipes and outlive
-  `sh` (dotnet's MSBuild reuse node) are left to end by themselves.
+- Stop only the scan program. The user's choice (2026-11-30): the server gets
+  no `kill` and no unlimited run access, so it signals its direct child only:
+  SIGTERM, then SIGKILL after 2 s. A process the program started can keep
+  running, `wfinfo-mac` above all. Do not add a group kill or a process list.
+  Why SIGTERM first: `dotnet run` then ends the runner; after SIGKILL the
+  runner stays. A one-off scan has no stop handler, so `dotnet` does not end
+  its helper.
+- The scan shares the server's process group (not detached), so Ctrl-C, a
+  closed terminal or a signal to the group reaches the scan and its children.
+  Keep it so. A signal to the server alone makes `main.ts` run `stopScan` and
+  wait; `unload` sends SIGKILL. `src/launch.ts` passes signals on to the
+  server.
+- The run ends when the program exits. Output that arrives after that is read
+  for at most 1 s: a process it left behind keeps the pipes open and must not
+  hold the page or the scanner. Processes that closed the pipes and outlive it
+  (dotnet's MSBuild reuse node) are left to end by themselves.
 - The Scan page offers the host's displays and windows, and the choice is
   resolved on the server: the form carries an output name (`display:DP-2`) or a
   client id (`window:7`), and `src/lib/targets.ts` turns it into `--output` or
@@ -178,8 +239,7 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
   carry the host's window titles. They follow the same rule: only a loopback
   client gets them, unless `WFINFO_SCAN_REMOTE=1`. Another host gets empty
   lists and a note that says why. `remoteClient` in `src/lib/targets.ts` is
-  the one loopback check for the lists and for `POST /scan/run`. The server
-  listens on all interfaces (`Deno.serve` without `hostname`).
+  the one loopback check for the lists and for `POST /scan/run`.
 - Host check (`foreignHost` in `targets.ts`): `POST /scan/run`,
   `POST /settings` and the window lists also refuse a request whose Host header
   is not a name of this machine (DNS rebinding), unless `WFINFO_SCAN_REMOTE=1`.
@@ -240,6 +300,9 @@ compact, live view for a small in-game browser window (Steam overlay). It is an
 
 - `cd dashboard && deno fmt --check && deno check src && deno lint` — clean.
 - `cd dashboard && deno test -A src` — offline unit tests.
+- `deno run -A tests/run.ts dashboard` (repo root) — also `tests/dashboard/`.
+  `permissions_test.ts` there starts `deno task start` and checks what the
+  real flags allow and refuse (POSIX).
 - `nix flake check` (repo root) — format/typecheck/unit-test gates in a
   sandbox.
 - Live smoke: run the server, then fetch `/logs`, `/recent`, `/scan`,

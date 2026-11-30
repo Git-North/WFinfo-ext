@@ -152,13 +152,13 @@ Deno.test("POST /scan/run runs the scan command and reports the outcome", async 
     // On Windows the app dir is %APPDATA%\WFInfo, as for the .NET app (which
     // ignores WFINFO_DATA_DIR there), so APPDATA points at the fixture too.
     if (windows) Deno.env.set("APPDATA", root);
-    // On Windows the command goes through the Windows command line to the
-    // MSYS `sh`, which drops the backslashes of `C:\Users\...` even inside
-    // single quotes. Forward slashes (`C:/Users/...`) work in both.
+    // Windows runs no shebang script, so `sh` starts it. Its command line
+    // drops the backslashes of `C:\Users\...`; forward slashes work.
+    // [Claude Sonnet 5.5, 2026-11-30]
     const stubCommandPath = windows
       ? stubScript.replaceAll("\\", "/")
       : stubScript;
-    Deno.env.set("WFINFO_SCAN_CMD", `'${stubCommandPath}'`);
+    Deno.env.set("WFINFO_SCAN_CMD", JSON.stringify(["sh", stubCommandPath]));
     const { handler } = await import("../main.ts");
 
     // The /scan page carries the button, wired to the route.

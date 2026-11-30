@@ -80,7 +80,7 @@ Deno.test("both POST routes and the window list refuse a foreign Host", async ()
     Deno.env.set("HOME", root);
     Deno.env.set("WFINFO_DATA_DIR", root);
     Deno.env.set("WFINFO_MAC_HELPER", `${root}/no-helper`);
-    Deno.env.set("WFINFO_SCAN_CMD", `touch '${root}/ran'`);
+    Deno.env.set("WFINFO_SCAN_CMD", JSON.stringify(["touch", `${root}/ran`]));
     const { handler } = await import("../../dashboard/src/main.ts");
     const info = { remoteAddr: loopback } as Deno.ServeHandlerInfo<
       Deno.NetAddr

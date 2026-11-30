@@ -15,7 +15,7 @@ code type-checks without WPF/WinForms/Win32.
   boundary.
 - `Program.cs` — CLI: `--test <map.json> [out.json]`, `--theme-test
   <folder> [uiScale]` (`--theme-debug` accepted), `--selfcheck`, `--scan
-  [options]`. `--selfcheck` and `--scan` take `--ocr auto|vision|tesseract`.
+  [options]`, `--update-data [--force]` (also as `--scan --update-data`). `--selfcheck` and `--scan` take `--ocr auto|vision|tesseract`.
   Every `--test` run also copies the suite results to
   `<app dir>/ocr_runs/` (`latest.json` + one timestamped file, newest 60 kept)
   for the Warframe Info dashboard; every `--scan` run writes
@@ -28,7 +28,8 @@ code type-checks without WPF/WinForms/Win32.
   platinum cache with on-demand warframe.market refresh), `MarketSheet.cs`
   (indexes `market_items.json`/`market_data.json`), `Notifier.cs` (notify-send;
   macOS: osascript), `ExtSettings.cs` (reads `wfinfo-ext-settings.json`),
-  `ScanModels.cs`/`ScanOptions.cs`/`Shell.cs`. The record shape is a contract
+  `ScanModels.cs`/`ScanOptions.cs`/`Shell.cs`, `DataUpdate.cs` (the item data
+  update). The record shape is a contract
   with the dashboard's Scan page: the field list is in `README.md` (Scan) and
   the reader is `dashboard/src/lib/scan.ts` — change both together.
 - The scan captures one image per candidate: `--file` (an image on disk),
@@ -155,7 +156,8 @@ code type-checks without WPF/WinForms/Win32.
     buffered, so a trigger can be late; the scan's re-capture wait covers it.
 - The scan reads `market_items.json`/`market_data.json` straight from disk
   instead of calling `Data.Update()`: a hotkey press must not wait for a network
-  database refresh. Deeper price lookups go through `PriceCache`
+  database refresh. Only the watch updates, once, before it loads the files and
+  watches. Deeper price lookups go through `PriceCache`
   (`<app dir>/price_cache.json`): cache hits answer instantly, missing or stale
   slugs are fetched from warframe.market in parallel, failed fetches are NOT
   cached, and the sheet value is the offline fallback.
@@ -260,9 +262,35 @@ code type-checks without WPF/WinForms/Win32.
   adds an SET-001 notice to every record of each triggered scan). Unknown keys are ignored. `Load(path)` is
   for tests on a temp dir. The rules match `dashboard/src/lib/settings.ts`;
   change both together.
-- The scan writes only `<app dir>/scans/` (records + `last.png`) and
-  `<app dir>/price_cache.json`. It never writes the Windows-side files and never
+- A one-shot scan writes only `<app dir>/scans/` (records + `last.png`) and
+  `<app dir>/price_cache.json`. It never writes the item data files and never
   touches the ocr_runs history.
+- Item data update (`Scan/DataUpdate.cs`; run by `--update-data` and the watch
+  start):
+  - Run it headless: call `Data.UpdateInner`, not `ForceDataUpdate`, which
+    swallows the failure. Never edit `WFInfo/` for it.
+  - Never let `Data` write the saved files in place. It works in a staging
+    folder: the private path fields are moved there by reflection, and it
+    throws before any write if one did not move. After an upstream sync that
+    renames them, fix `PathFields`.
+  - If `UpdateInner` throws, publish nothing and report NET-003. Else publish.
+    A download is complete only when the market data has a `timestamp`
+    (`Data.cs` stamps it only when no source used a local copy); without it,
+    still publish, as the Windows app does, and report NET-003. Never add or
+    copy a `timestamp`: its absence makes the next update ask again. Publish
+    by rename, `etags.json` last.
+  - Before publishing, `SettleUnknownPrices` handles `Data.cs`'s placeholder
+    (plat 999, volume 0; a failed lookup of one item does not remove the
+    `timestamp`): the item keeps its saved price, else it gets plat -1. A
+    saved 999/0 or -1 is not a price.
+  - In `market_data.json` a negative plat means unknown. Every reader treats
+    it as no price and never prints it (`MarketSheet.ParsePrice`;
+    `cleanPrice` in `dashboard/src/lib/items.ts`).
+  - Hold `data-update.lock` (`FileShare.None`) for the whole update.
+  - A new data file in `Data.cs` goes into `SavedFiles`, and its path field
+    into `PathFields`.
+  - Tests give a stand-in HTTP handler (`DataUpdate.Handler`). The test run
+    sets `WFINFO_DATA_UPDATE=off` (`tests/headless/Support/NoDataUpdate.cs`).
 - Native library names are exact (wrapper dlopens them):
   `libtesseract50.so`, `libleptonica-1.82.0.so`; supplied by the flake's
   `tesseract-native` farm through `WFINFO_NATIVE_LIBS`. On macOS without that
@@ -307,6 +335,7 @@ code type-checks without WPF/WinForms/Win32.
     No effect on macOS (the runner warns): .NET does not read
     `XDG_CONFIG_HOME` there.
   - `WFINFO_OCR_ENGINE` — default `--ocr` (auto, vision, tesseract).
+  - `WFINFO_DATA_UPDATE` — `off` skips the data update at the watch start.
   - `WFINFO_VISION_DEVICE` — Vision compute device (auto, ane, gpu, cpu).
     Pinning needs the macOS 26 SDK (Xcode 26); see the Swift build rule.
   - `WFINFO_MAC_HELPER` — path of `wfinfo-mac` (default: next to the runner).

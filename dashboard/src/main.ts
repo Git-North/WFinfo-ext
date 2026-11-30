@@ -9,6 +9,7 @@
  *   /api/scan/events — server-sent events: the overlay body on every change
  *                  of scans/latest.json
  *   POST /scan/run — start a scan and answer with the outcome
+ *   POST /data/reload — download the item data again (also done at the start)
  *   POST /settings — change a WFInfo-ext switch (wfinfo-ext-settings.json)
  *   /wfmarket   — cached prime-part prices, with live 90-day statistics per item
  *
@@ -20,11 +21,13 @@
  *                        ignored on macOS: ~/Library/Application Support/WFInfo)
  *   WFINFO_GOVUK_DIR     unpacked govuk-frontend dist/govuk (offline override)
  *   WFINFO_CACHE_DIR     replace the XDG cache root for govuk assets
- *   WFINFO_SCAN_CMD      shell command that runs one reward-screen scan
+ *   WFINFO_SCAN_CMD      JSON array: the program that runs one reward-screen
+ *                        scan, then its arguments; no shell reads it
  *                        (default: the flake's scan app, nix run
  *                        <checkout>#scan -- --no-notify; on macOS dotnet runs
  *                        the headless runner, prebuilt DLL else dotnet run)
- *   WFINFO_SCAN_ROOT     checkout the default command builds the runner from
+ *   WFINFO_SCAN_ROOT     checkout the flake's scan app builds the runner from;
+ *                        the default Linux command sets it when it finds one
  *   WFINFO_SCAN_REMOTE   set to 1 to accept scan requests and settings
  *                        changes from another host, and to show it the
  *                        display and window lists
@@ -32,6 +35,11 @@
  *                        (default <checkout>/headless/bin/Debug/net9.0/wfinfo-mac)
  *
  * No runtime dependencies beyond the Deno standard library.
+ *
+ * Start it through src/launch.ts (`deno task start`), which grants only the
+ * permissions in src/lib/permissions.ts. A new file, host, program or
+ * environment variable must be added there too.
+ * [Claude Sonnet 5.5, 2026-11-30]
  */
 
 import {
@@ -82,7 +90,8 @@ import {
 import { failureCode, Scanner } from "./lib/scanner.ts";
 import { listenAddresses, ownHostNames, serveOn } from "./lib/listen.ts";
 import { dashboardFailure } from "./lib/errors.ts";
-import { defaultScanCommand, macHelperPath } from "./lib/platform.ts";
+import { dashboardEnv, repoRoot, scanSetup } from "./lib/platform.ts";
+import { DataUpdater } from "./lib/dataupdate.ts";
 import { fromHotkey, hotkeyScanId, PinHolder } from "./lib/pinhold.ts";
 import { apiSettings, readSettings, settingsRoute } from "./lib/settings.ts";
 import {
@@ -97,8 +106,9 @@ import {
   withheldTargets,
 } from "./lib/targets.ts";
 
-const PORT = Number(Deno.env.get("PORT") ?? "8000");
-const APP_DIR = resolveAppDir(Deno.env.toObject());
+const ENV = dashboardEnv((name) => Deno.env.get(name));
+const PORT = Number(ENV.PORT ?? "8000");
+const APP_DIR = resolveAppDir(ENV);
 const DEBUG_LOG = `${APP_DIR}/debug.log`;
 const RUNS_DIR = `${APP_DIR}/ocr_runs`;
 const SCAN_FILE = `${APP_DIR}/scans/latest.json`;
@@ -106,38 +116,6 @@ const SCAN_SHOT = `${APP_DIR}/scans/last.png`;
 const MARKET_ITEMS = `${APP_DIR}/market_items.json`;
 const MARKET_DATA = `${APP_DIR}/market_data.json`;
 const TAIL_BYTES = 512 * 1024;
-
-/** A scan run is the headless runner; the page triggers it through this command. */
-const REPO_ROOT = decodeURIComponent(
-  new URL("../../", import.meta.url).pathname,
-).replace(/\/+$/, "");
-
-/** The runner must be built from a writable checkout, never a store copy. */
-const HEADLESS_PROJECT = "headless/WFInfo.Headless.csproj";
-
-function isCheckout(root: string): boolean {
-  if (root.startsWith("/nix/store/")) return false;
-  try {
-    return Deno.statSync(`${root}/${HEADLESS_PROJECT}`).isFile;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * The default is the flake's scan app: `nix run <root>#scan` builds the runner
- * from `WFINFO_SCAN_ROOT` (else its working directory) and captures the screen.
- * The root is pinned to a checkout that holds the runner, so the dashboard
- * works from any directory and from the packaged `.#dashboard` app, whose own
- * copy lives in the read-only store. Without a checkout the app reports its
- * own "no headless/WFInfo.Headless.csproj" error; set WFINFO_SCAN_CMD to run
- * the scan another way. On macOS the default is `dotnet` (src/lib/platform.ts).
- */
-const scanRoot = [Deno.cwd(), REPO_ROOT].find(isCheckout);
-const flakeRoot = scanRoot ?? REPO_ROOT;
-const scanCommand = (Deno.env.get("WFINFO_SCAN_CMD") ?? "").trim() ||
-  defaultScanCommand({ os: Deno.build.os, scanRoot, flakeRoot, isFile });
-const MAC_HELPER = macHelperPath(Deno.env.toObject(), flakeRoot);
 
 function isFile(path: string): boolean {
   try {
@@ -147,12 +125,34 @@ function isFile(path: string): boolean {
   }
 }
 
+/**
+ * A scan run is the headless runner; the page triggers it through this command
+ * (src/lib/platform.ts). Fixed at start from the environment: no request can
+ * change the program.
+ */
+const {
+  command: scanCommand,
+  update: updateCommand,
+  macHelper: MAC_HELPER,
+} = scanSetup({
+  os: Deno.build.os,
+  env: ENV,
+  cwd: Deno.cwd(),
+  repoRoot: repoRoot(),
+  isFile,
+});
+
 const scanner = new Scanner({ command: scanCommand });
 const pinHolder = new PinHolder(scanCommand);
+/** Runs at the server start and for the reload button; pages work meanwhile.
+ * [Claude Sonnet 5.5, 2026-11-30] */
+const updater = new DataUpdater(updateCommand, () => {
+  catalog = null;
+});
 /** With LAN access on, this machine's other names pass the Host check. */
 let ownNames: string[] = [];
 const SCAN_REMOTE = ["1", "true", "yes"].includes(
-  (Deno.env.get("WFINFO_SCAN_REMOTE") ?? "").trim().toLowerCase(),
+  (ENV.WFINFO_SCAN_REMOTE ?? "").trim().toLowerCase(),
 );
 
 /**
@@ -200,8 +200,8 @@ const json = (value: unknown, status = 200): Response =>
     },
   });
 
-const redirect = (to: string): Response =>
-  new Response(null, { status: 302, headers: { location: to } });
+const redirect = (to: string, status = 302): Response =>
+  new Response(null, { status, headers: { location: to } });
 
 /* ------------------------------------------------------------------ */
 /* File helpers                                                        */
@@ -312,6 +312,8 @@ interface CatalogSnapshot {
   index: MarketIndex;
   items: CatalogItem[];
   dbPresent: boolean;
+  /** When a complete update wrote the price data, or null. */
+  updatedMs: number | null;
 }
 
 let catalog: CatalogSnapshot | null = null;
@@ -324,7 +326,16 @@ function snapshotCatalog(): CatalogSnapshot {
   const rawItems = parseJson(MARKET_ITEMS);
   const rawData = parseJson(MARKET_DATA);
   const index = indexMarket(rawItems, rawData);
-  catalog = { at: now, index, items: pricedCatalog(index), dbPresent };
+  const stamp = Date.parse(
+    String((rawData as { timestamp?: unknown } | null)?.timestamp),
+  );
+  catalog = {
+    at: now,
+    index,
+    items: pricedCatalog(index),
+    dbPresent,
+    updatedMs: Number.isNaN(stamp) ? null : stamp,
+  };
   return catalog;
 }
 
@@ -445,6 +456,8 @@ function marketState(
     dir: dirParam,
     appDir: APP_DIR,
     dbPresent: snap.dbPresent,
+    dataUpdatedMs: snap.updatedMs,
+    update: updater.status(),
   };
 }
 
@@ -737,34 +750,13 @@ async function scanRun(
   req: Request,
   info?: Deno.ServeHandlerInfo,
 ): Promise<Response> {
-  if (req.method !== "POST") {
-    return new Response("method not allowed", { status: 405 });
-  }
-
-  const origin = req.headers.get("origin");
-  if (origin !== null) {
-    let originHost: string | null = null;
-    try {
-      originHost = new URL(origin).host;
-    } catch {
-      originHost = null;
-    }
-    if (originHost === null || originHost !== req.headers.get("host")) {
-      return refused(403, "This request did not come from the dashboard page.");
-    }
-  }
-
-  const host = foreignHost(req, SCAN_REMOTE, ownNames);
-  if (host !== null) {
-    return refused(403, foreignHostText(host));
-  }
-  const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE);
-  if (remote !== null) {
-    return refused(
-      403,
-      `A scan captures the screen of the machine that hosts the dashboard, and ${remote} is another host. Set WFINFO_SCAN_REMOTE=1 to accept scan requests from other hosts.`,
-    );
-  }
+  const refusal = postRefusal(
+    req,
+    info,
+    "A scan captures the screen of the machine that hosts the dashboard",
+    "scan requests",
+  );
+  if (refusal !== null) return refusal;
 
   // Claim the slot before the first await: reading the form and the target
   // list takes time, and two requests that overlap there must not both start a
@@ -850,6 +842,91 @@ async function holdPin(sinceMs: number): Promise<void> {
       `DSH-001 Beacon: the overlay pin was not started (${reason})`,
     );
   }
+}
+
+/**
+ * The guard of a POST that starts a program: the same origin only (no
+ * cross-site post), a Host that names this machine, and, unless
+ * WFINFO_SCAN_REMOTE is set, a client on this machine. Null when it may run.
+ * [Claude Sonnet 5.5, 2026-11-30]
+ */
+function postRefusal(
+  req: Request,
+  info: Deno.ServeHandlerInfo | undefined,
+  why: string,
+  what: string,
+): Response | null {
+  if (req.method !== "POST") {
+    return new Response("method not allowed", { status: 405 });
+  }
+
+  const origin = req.headers.get("origin");
+  if (origin !== null) {
+    let originHost: string | null = null;
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      originHost = null;
+    }
+    if (originHost === null || originHost !== req.headers.get("host")) {
+      return refused(403, "This request did not come from the dashboard page.");
+    }
+  }
+
+  const host = foreignHost(req, SCAN_REMOTE, ownNames);
+  if (host !== null) {
+    return refused(403, foreignHostText(host));
+  }
+  const remote = remoteClient(info?.remoteAddr, SCAN_REMOTE);
+  if (remote !== null) {
+    return refused(
+      403,
+      `${why}, and ${remote} is another host. Set WFINFO_SCAN_REMOTE=1 to accept ${what} from other hosts.`,
+    );
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Data reload (POST /data/reload)                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The "Reload data" button: a forced update. It answers when the update ended;
+ * a form post then goes back to the page, which shows the date or the code.
+ * [Claude Sonnet 5.5, 2026-11-30]
+ */
+async function dataReload(
+  req: Request,
+  info?: Deno.ServeHandlerInfo,
+): Promise<Response> {
+  const refusal = postRefusal(
+    req,
+    info,
+    "A data reload starts a program on the machine that hosts the dashboard",
+    "reload requests",
+  );
+  if (refusal !== null) return refusal;
+
+  const run = updater.start(true);
+  if (run === null) {
+    const status = updater.status();
+    if (wantsJson(req)) {
+      return json({
+        error: status.available
+          ? "A data update is already running."
+          : "The dashboard does not update the data with WFINFO_SCAN_CMD set.",
+      }, 409);
+    }
+    return redirect("/wfmarket", 303);
+  }
+  await run;
+  if (!wantsJson(req)) return redirect("/wfmarket", 303);
+  const { failure } = updater.status();
+  return json(
+    { ok: failure === null, code: failure ?? undefined },
+    failure === null ? 200 : 502,
+  );
 }
 
 /** A refused request: the status stays, the answer names HTTP-<status>. [Claude Sonnet 5.5, 2026-11-30] */
@@ -940,6 +1017,7 @@ async function handler(
 
   try {
     if (path === "/scan/run") return await scanRun(req, info);
+    if (path === "/data/reload") return await dataReload(req, info);
     if (path === "/settings") {
       return await settingsRoute(req, {
         appDir: APP_DIR,
@@ -1043,7 +1121,7 @@ async function handler(
     const detail = String(
       err instanceof Error ? err.stack ?? err.message : err,
     );
-    const home = Deno.env.get("HOME");
+    const home = ENV.HOME;
     console.error(
       `request failed: ${path} — ${failure.code}: ${
         home ? detail.replaceAll(home, "~") : detail
@@ -1062,12 +1140,14 @@ if (import.meta.main) {
   console.log(`Warframe Info dashboard`);
   console.log(`  data dir:  ${APP_DIR}`);
   await warmGovuk();
-  // On POSIX a scan runs in its own session and process group (scanner.ts),
-  // out of reach of the terminal's interrupt, quit and hang-up signals: kill
-  // it before the server goes. `Deno.exit` fires `unload`. On Windows the
-  // scan stays in the console's group, so the console's Ctrl-C still reaches
-  // it.
-  globalThis.addEventListener("unload", () => scanner.stop());
+  // A signal may reach the server alone, so it stops its scan before it goes:
+  // first with time to end, and at `unload` (any other `Deno.exit`) at once.
+  // A terminal's Ctrl-C also reaches the scan, which shares the process group.
+  // [Claude Sonnet 5.5, 2026-11-30]
+  globalThis.addEventListener("unload", () => {
+    scanner.kill();
+    updater.kill();
+  });
   if (Deno.build.os !== "windows") {
     const exitCodes = {
       SIGHUP: 129,
@@ -1076,14 +1156,27 @@ if (import.meta.main) {
       SIGTERM: 143,
     } as const;
     for (const signal of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM"] as const) {
-      Deno.addSignalListener(signal, () => Deno.exit(exitCodes[signal]));
+      Deno.addSignalListener(signal, () => {
+        void Promise.all([scanner.stop(), updater.stop()])
+          .finally(() => Deno.exit(exitCodes[signal]));
+      });
     }
   }
   try {
     // A bind failure (the port belongs to another process) is thrown here, so
     // this is where the operator gets told which port is taken. Deno prints
     // its own "Listening on …" line after a successful bind.
-    const { lanAccess } = (await readSettings(APP_DIR)).settings;
+    let { lanAccess } = (await readSettings(APP_DIR)).settings;
+    // The launcher grants the LAN address only when the switch was on at its
+    // start; a `--watch` restart keeps those permissions.
+    // [Claude Sonnet 5.5, 2026-11-30]
+    const lan = { name: "net", host: `0.0.0.0:${PORT}` } as const;
+    if (lanAccess && (await Deno.permissions.query(lan)).state !== "granted") {
+      console.log(
+        "  LAN access is on in the settings, but this start may not use it: stop the dashboard and start it again",
+      );
+      lanAccess = false;
+    }
     if (lanAccess) {
       ownNames = ownHostNames();
       console.log(
@@ -1091,6 +1184,10 @@ if (import.meta.main) {
       );
     }
     serveOn(PORT, listenAddresses(lanAccess), handler);
+    // As the Windows app updates at its start, in the background: the pages
+    // are served with the saved data meanwhile.
+    // [Claude Sonnet 5.5, 2026-11-30]
+    void updater.start(false);
   } catch (err) {
     if (err instanceof Deno.errors.AddrInUse) {
       console.error(`error: port ${PORT} is already in use`);

@@ -89,6 +89,30 @@ Deno.test("pricedCatalog attaches prices and sorts by name", () => {
   assertEquals(items[2].ducats, 15);
 });
 
+Deno.test("a price of -1 is no price", () => {
+  // The runner writes -1 for a price nobody knows. If this fails, the pages
+  // show it as a price. [Claude Sonnet 5.5, 2026-11-30]
+  for (const plat of [-1, "-1"]) {
+    const idx = indexMarket(
+      { a: "Ash Prime Systems|ash_prime_systems|" },
+      {
+        "Ash Prime Systems": {
+          name: "Ash Prime Systems",
+          plat,
+          volume: 0,
+          ducats: "45",
+        },
+      },
+    );
+    assertEquals(lookupPrice(idx, "Ash Prime Systems"), {
+      plat: null,
+      volume: 0,
+      ducats: 45,
+    });
+    assertEquals(pricedCatalog(idx)[0].plat, null);
+  }
+});
+
 Deno.test("indexMarket tolerates empty or malformed databases", () => {
   const idx = indexMarket(null, {});
   assertEquals(idx.items.length, 0);

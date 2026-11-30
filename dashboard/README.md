@@ -60,12 +60,32 @@ The dashboard reads WFInfo's local application data. It writes one file only,
 - `<data dir>/WFInfo/ocr_runs/` — OCR suite results (written by the headless
   runner on every `--test` run: `latest.json` plus a timestamped file).
 - `<data dir>/WFInfo/market_items.json` + `market_data.json` — cached market
-  catalog and price sheet (downloaded by the app or the headless runner).
+  catalog and price sheet (downloaded by the app or the headless runner; see
+  Item data update).
 - `<data dir>/WFInfo/scans/` — newest OCR scan record (`latest.json`) and the
   captured screenshot (`last.png`), written by the headless scanner.
 
 On Linux the data dir resolves to `~/.config/WFInfo` (or the XDG config home).
 Set `WFINFO_DATA_DIR` to override, exactly as the headless runner does.
+
+## Item data update
+
+As the Windows app does at its start, the dashboard updates the item data when
+it starts: it runs the headless runner with `--update-data`. The pages are
+ready at once; the update runs in the background.
+
+The `/wfmarket` page shows the date of the data. Its **Reload data** button
+downloads all of it again (`--update-data --force`); the page answers when the
+download ended. After a failed update the page shows the error code. If one
+source was silent, the lists that arrived are saved and the page says that the
+date of the item data is unknown; after other errors the saved data stays. The
+button follows the same rules as a scan request: from
+the page itself and, by default, only from the host that serves the page.
+
+An update that takes more than 10 minutes is stopped. With `WFINFO_SCAN_CMD`
+set, the dashboard does not update the data. Automatic scanning that already
+runs keeps its loaded data: start it again to use the new data. The rules of
+the update are in `headless/README.md`, "Item data update".
 
 ## Live scan
 
@@ -120,9 +140,28 @@ scan record and screenshot; the runner writes them.
 
 | Variable | Effect |
 |---|---|
-| `WFINFO_SCAN_CMD` | Shell command that runs one scan, instead of the default. |
+| `WFINFO_SCAN_CMD` | The program that runs one scan, instead of the default, as a JSON array (see below). |
 | `WFINFO_SCAN_ROOT` | Checkout the default command builds the runner from. |
 | `WFINFO_SCAN_REMOTE` | Set to `1` to accept scan requests from another host, and to show it the display and window lists. Default: loopback only. Also needed when the dashboard is reached under another name (a reverse proxy or a host alias): scan, settings and window-list requests must name `localhost`, `127.0.0.1` or `[::1]` in their Host header. |
+
+### A custom scan command
+
+No shell reads the scan command. `WFINFO_SCAN_CMD` is a JSON array of strings:
+the program, then its arguments. Each string is one argument, so a path with
+spaces needs no more quotes:
+
+```bash
+WFINFO_SCAN_CMD='["/opt/my tools/scan","--no-notify"]' deno task start
+```
+
+A shell line such as `dotnet run --project headless` no longer works, and the
+dashboard does not start with one. To use a shell on purpose, write it as the
+program. The dashboard adds the chosen capture target (for example
+`--output 1`) at the end of the array, so pass it on with `"$@"`:
+
+```bash
+WFINFO_SCAN_CMD='["sh","-c","cd /opt/scan && ./scan \"$@\"","sh"]' deno task start
+```
 
 The dashboard has no login. A scan is accepted only from the page itself (no
 cross-site post) and, by default, only from the host that serves the page.
@@ -133,6 +172,54 @@ By default the dashboard listens on this computer only (`127.0.0.1` and `::1`).
 The **Open to the local network** switch on the Scan page makes it listen on
 the local network too, from its next start. It does not open it to the
 internet, and it can be changed only on this computer.
+
+## Permissions
+
+The server does not run with all Deno permissions. `deno task start`,
+`deno task dev` and the two flake apps run `src/launch.ts`, which starts the
+server with only these (the definition is `src/lib/permissions.ts`):
+
+| Permission | Allowed |
+|---|---|
+| Read | `src/static/`, the files that show a checkout and a built runner, the WFInfo data folder, the GOV.UK cache |
+| Write | The WFInfo data folder and the GOV.UK cache |
+| Network | `127.0.0.1` and `::1` on the dashboard port, `unpkg.com`, `api.warframe.market`; the local network only when that switch is on |
+| Programs | The scan program, and `wfinfo-mac` (macOS) or `wlr-randr`, `mmsg` and `wlrctl` if installed (Linux) |
+| Environment | The variables the dashboard reads |
+| System | The host name and network addresses, only when the local network switch is on |
+
+What this does **not** limit:
+
+- A started program (`dotnet`, `nix`, `wfinfo-mac`, your own scan program)
+  runs outside Deno's limits. It can do all that your user account can.
+- Deno limits which program starts, not its arguments. `dotnet` and `nix` can
+  run any code. The limits reduce what a bug in the dashboard can reach; they
+  are not a sandbox against code that already runs inside it.
+- Deno checks a path as written: a symbolic link inside an allowed folder
+  leads where it points.
+- `src/launch.ts`, which computes the list, can itself read files and start
+  programs. It takes no web request.
+
+Start it again after you change **Open to the local network**, or after you
+install a program it needs. The launcher does not pass `LD_*` and `DYLD_*`
+variables on (Deno then refuses to start programs), and it refuses a path with a
+comma.
+
+### When a scan is stopped
+
+The dashboard has no permission to signal other processes, so it stops only the
+program it started: first it asks it to end, and 2 seconds later it forces it.
+**A program that one started can keep running after a timeout**, for example
+`wfinfo-mac`, which captures the screen and reads the text. The page still gets
+its answer. Such a helper normally ends when its one task is done. A helper that
+hangs stays until you end it:
+
+```bash
+pkill wfinfo-mac
+```
+
+This command also ends a `wfinfo-mac` that other WFInfo parts run. Ctrl-C in
+the terminal, or closing it, reaches the scan and its helpers directly.
 
 ## In-game overlay
 
@@ -169,7 +256,9 @@ offline use, point `WFINFO_GOVUK_DIR` at an unpacked `govuk-frontend` dist.
 
 ## Layout
 
+- `src/launch.ts` — starts the server with its permissions.
 - `src/main.ts` — server and routing.
-- `src/lib/` — data parsing, GOV.UK asset mirror, live statistics, templates.
+- `src/lib/` — data parsing, GOV.UK asset mirror, live statistics, templates,
+  scan and data update runs.
 - `src/static/` — bespoke stylesheets, page scripts (`dashboard.js`,
   `overlay.js`), and the logo asset.

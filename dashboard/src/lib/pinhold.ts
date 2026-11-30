@@ -7,6 +7,7 @@
  * [Claude Sonnet 5.5, 2026-11-30]
  */
 
+import type { ScanCommand } from "./platform.ts";
 import { parseScanResult } from "./scan.ts";
 
 /**
@@ -51,7 +52,7 @@ export class PinHolder {
   #queue: Promise<unknown> = Promise.resolve();
 
   /** `command` is the scan command; the holder is it with `--pin-hold`. */
-  constructor(readonly command: string) {}
+  constructor(readonly command: ScanCommand) {}
 
   /**
    * Hand over one scan, starting the process when none runs. Why detached: a
@@ -94,8 +95,11 @@ export class PinHolder {
   }
 
   #start(): Holder {
-    const child = new Deno.Command("sh", {
-      args: ["-c", `${this.command} --pin-hold`],
+    // Started directly, not through a shell. Why: the dashboard's permissions
+    // allow the scan program only. [Claude Opus 5.5, 2026-11-30]
+    const child = new Deno.Command(this.command.program, {
+      args: [...this.command.args, "--pin-hold"],
+      env: this.command.env,
       stdin: "piped",
       stdout: "inherit",
       stderr: "inherit",

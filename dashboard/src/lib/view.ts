@@ -7,6 +7,7 @@
 
 import { errorBlockHtml, type ErrorEntry } from "./errors.ts";
 import { escapeHtml } from "./html.ts";
+import type { DataStatus } from "./dataupdate.ts";
 import type { CatalogItem } from "./items.ts";
 import { wfmItemUrl } from "./items.ts";
 import type { LiveStats } from "./wfm.ts";
@@ -752,6 +753,9 @@ export interface MarketPageState {
   dir: "asc" | "desc";
   appDir: string;
   dbPresent: boolean;
+  /** The time the runner wrote into market_data.json, or null. */
+  dataUpdatedMs: number | null;
+  update: DataStatus;
 }
 
 export type SortKey = "name" | "plat" | "volume" | "ducats";
@@ -775,6 +779,29 @@ function sortLink(label: string, key: SortKey, state: MarketPageState): string {
   }">${escapeHtml(label)}${arrow}</a>`;
 }
 
+/**
+ * When the item data was last downloaded, the "Reload data" button, and the
+ * code of a failed update. [Claude Sonnet 5.5, 2026-11-30]
+ */
+function dataStatusHtml(updatedMs: number | null, status: DataStatus): string {
+  const date = updatedMs === null
+    ? "The date of the item data is unknown."
+    : `Item data from ${escapeHtml(fmtDate(updatedMs))}.`;
+  const failure = status.failure === null
+    ? ""
+    : errorBlockHtml(status.failure, null);
+  const action = !status.available
+    ? `<p class="govuk-body-s wf-muted">With WFINFO_SCAN_CMD set, the dashboard does not update the data.</p>`
+    : status.running
+    ? `<p class="govuk-body">Updating the item data… Reload this page to see the result.</p>`
+    : `<form method="post" action="/data/reload">
+  <button class="govuk-button govuk-button--secondary" data-module="govuk-button">Reload data</button>
+</form>`;
+  return `<p class="govuk-body">${date}</p>
+${failure}
+${action}`;
+}
+
 export function wfmarketPageHtml(state: MarketPageState): string {
   const noDb = !state.dbPresent
     ? `<div class="govuk-inset-text">
@@ -782,7 +809,8 @@ export function wfmarketPageHtml(state: MarketPageState): string {
     No market database found at <code class="wf-code">${
       escapeHtml(state.appDir)
     }</code>.
-    Run the app or the headless test runner once so it can download
+    Run the app, or the headless runner with <code class="wf-code">--update-data</code>,
+    so it can download
     <code class="wf-code">market_items.json</code> and
     <code class="wf-code">market_data.json</code> (network needed on first run).
   </p>
@@ -813,6 +841,7 @@ export function wfmarketPageHtml(state: MarketPageState): string {
 <p class="govuk-body">Prime parts and their cached prices from the WFInfo price sheet
 (<code class="wf-code">market_data.json</code>) and the warframe.market item catalog
 (<code class="wf-code">market_items.json</code>).</p>
+${dataStatusHtml(state.dataUpdatedMs, state.update)}
 ${noDb}
 <form class="govuk-form-group" method="get" action="/wfmarket">
   <label class="govuk-label" for="wf-item-search">Search prime parts</label>

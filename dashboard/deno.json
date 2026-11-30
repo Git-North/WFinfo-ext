@@ -1,7 +1,7 @@
 {
   "tasks": {
-    "start": "deno run -A src/main.ts",
-    "dev": "deno run -A --watch src/main.ts",
+    "start": "deno run --no-prompt --allow-env --allow-read --allow-run src/launch.ts",
+    "dev": "deno run --no-prompt --allow-env --allow-read --allow-run src/launch.ts --watch",
     "check": "deno check src",
     "test": "deno test -A src",
     "fmt": "deno fmt",

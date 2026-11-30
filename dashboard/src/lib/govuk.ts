@@ -11,6 +11,8 @@
  *   WFINFO_CACHE_DIR    replace the XDG cache root.
  */
 
+import { dashboardEnv } from "./platform.ts";
+
 const GOVUK_VERSION = "6.5.0";
 const PKG_URL = `https://unpkg.com/govuk-frontend@${GOVUK_VERSION}/dist/govuk/`;
 
@@ -25,14 +27,20 @@ const MIME: Record<string, string> = {
   ".json": "application/json",
 };
 
-function cacheDir(): string {
-  const override = Deno.env.get("WFINFO_GOVUK_DIR");
+/**
+ * The folder the assets are read from and downloaded to. Exported so the
+ * launcher grants the same folder. [Claude Sonnet 5.5, 2026-11-30]
+ */
+export function govukDir(env: Record<string, string | undefined>): string {
+  const override = env.WFINFO_GOVUK_DIR;
   if (override) return override;
-  const root = Deno.env.get("WFINFO_CACHE_DIR") ??
-    Deno.env.get("XDG_CACHE_HOME") ??
-    `${Deno.env.get("HOME") ?? "/tmp"}/.cache`;
+  const root = env.WFINFO_CACHE_DIR ?? env.XDG_CACHE_HOME ??
+    `${env.HOME ?? "/tmp"}/.cache`;
   return `${root}/wfinfo-dashboard/govuk-${GOVUK_VERSION}`;
 }
+
+const cacheDir = (): string =>
+  govukDir(dashboardEnv((name) => Deno.env.get(name)));
 
 function safeClean(pathname: string): string | null {
   const clean = pathname.replace(/^\/govuk\//, "");

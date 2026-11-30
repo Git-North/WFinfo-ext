@@ -57,7 +57,14 @@ Deno.test({
       Deno.env.set("WFINFO_MAC_HELPER", `${root}/no-helper`);
       Deno.env.set(
         "WFINFO_SCAN_CMD",
-        `ROOT='${root}' APP='${appDir}' sh '${root}/scan.sh'`,
+        // A JSON array: the dashboard starts no shell of its own. [Claude Opus 5.5, 2026-11-30]
+        JSON.stringify([
+          "env",
+          `ROOT=${root}`,
+          `APP=${appDir}`,
+          "sh",
+          `${root}/scan.sh`,
+        ]),
       );
       const { handler, pinHolder } = await import(
         "../../dashboard/src/main.ts"

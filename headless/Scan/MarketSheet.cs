@@ -97,7 +97,7 @@ namespace WFInfo.Scan
                 var entry = new SheetEntry
                 {
                     Slug = null,
-                    Plat = ParseDouble(row["plat"]),
+                    Plat = ParsePrice(row["plat"]),
                     Volume = ParseLong(row["volume"]),
                     Ducats = ParseInt(row["ducats"]),
                 };
@@ -140,11 +140,17 @@ namespace WFInfo.Scan
 
         public int Count => _values.Count;
 
-        private static double? ParseDouble(JToken token)
+        /// <summary>
+        /// A price; null when it is missing or negative. The data update writes
+        /// -1 for a price nobody knows. [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        private static double? ParsePrice(JToken token)
         {
             if (token == null || token.Type == JTokenType.Null) return null;
             string text = token.ToString();
-            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : (double?)null;
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && value >= 0
+                ? value
+                : (double?)null;
         }
 
         private static long? ParseLong(JToken token)

@@ -59,6 +59,15 @@ function cleanNum(v: unknown): number | null {
   return null;
 }
 
+/**
+ * A price; null when it is missing or negative. The runner's data update writes
+ * -1 for a price nobody knows. [Claude Sonnet 5.5, 2026-11-30]
+ */
+function cleanPrice(v: unknown): number | null {
+  const n = cleanNum(v);
+  return n !== null && n < 0 ? null : n;
+}
+
 function parseRow(raw: unknown): MarketEntry | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
@@ -68,7 +77,7 @@ function parseRow(raw: unknown): MarketEntry | null {
   return {
     key: "",
     displayName: name,
-    plat: cleanNum(o.plat),
+    plat: cleanPrice(o.plat),
     volume: cleanNum(o.volume),
     ducats: cleanNum(o.ducats),
   };

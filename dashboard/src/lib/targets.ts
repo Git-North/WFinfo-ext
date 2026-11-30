@@ -101,6 +101,12 @@ export interface ResolvedCapture {
 
 const COMMAND_TIMEOUT_MS = 5000;
 
+/**
+ * The programs the Linux discovery starts. The launcher allows these, so a new
+ * tool must be added here. [Claude Sonnet 5.5, 2026-11-30]
+ */
+export const LINUX_TOOLS = ["wlr-randr", "mmsg", "wlrctl"] as const;
+
 /** Display names and window ids the dashboard is willing to accept. */
 const DISPLAY_NAME = /^[A-Za-z0-9._+-]{1,64}$/;
 const WINDOW_ID = /^\d{1,12}$/;

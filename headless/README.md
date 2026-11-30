@@ -136,6 +136,7 @@ fragment.
 | `--selfcheck [--ocr <engine>]` | renders sample text and OCRs it — Tesseract: natives + tessdata + imaging; Vision (macOS default): the helper and Vision only |
 | `--scan [options]` | reward-screen scan: capture, OCR, price, notify, record |
 | `--scan --watch` | scan automatically on every reward screen (EE.log), until stopped |
+| `--update-data [--force]` | download the item data; see "Item data update" |
 
 Every `--test` run also persists its results to the WFInfo data dir under
 `ocr_runs/` (`latest.json` plus a timestamped copy; the newest 60 are kept).
@@ -238,6 +239,9 @@ nix run .#scan-watch -- --log /path/EE.log    # watch a specific log
 | `--wait <seconds>` | keep re-capturing until a part is recognised (default 10 in watch mode) |
 | `--cooldown <seconds>` | ignore further triggers for this long after a scan ends (default 5) |
 | `--two-pass` | macOS: fast pass, then deep pass on the same capture, for a manual scan |
+
+The watch first updates the item data (see "Item data update"). If that fails,
+it prints the code and watches with the saved files.
 
 The engines, market sheet and price cache are built once at start-up, so a
 triggered scan is one capture plus the OCR — about a second with a warm price
@@ -356,6 +360,47 @@ a bad value gives 15 and SET-001); each such scan starts the time again.
 The process `--scan --pin-hold`, started by the dashboard, owns that pin; it
 unpins at the time or when the dashboard stops, and the watch leaves it alone.
 
+### Item data update
+
+`--update-data` runs the Windows app's own data update (`Data.cs`). The Windows
+app runs it at each start; its "Reload data" button forces it.
+
+```bash
+dotnet run --project headless -- --update-data           # update
+dotnet run --project headless -- --update-data --force   # download all again
+nix run .#scan -- --update-data                          # Linux, the flake app
+```
+
+- When it runs: on this command, at each `--watch` start, and from the
+  dashboard (at its start and from **Reload data**). A single scan does not
+  update. `WFINFO_DATA_UPDATE=off` skips the update at the watch start only.
+- Without `--force` it follows `Data.cs`: with no saved ETags, data of this
+  version that is less than 12 hours old is kept with no download.
+- Sources: `api.warframestat.us` (its backup is `wfinfo.duckdns.org`) and
+  `api.warframe.market`. It reads no game file and does not look for the game.
+- Safe writes: the update works on a copy in `<app dir>/.data-update-*`, then
+  renames each changed file into place. A scan reads an old file or a new file,
+  never a part of one. The rename is per file, so a scan during the last step
+  can read files from both sets.
+- One at a time: `<app dir>/data-update.lock` is held during an update. A
+  second update waits up to 5 minutes; with `--force` it prints
+  `Data Update already in progress` and exits 0.
+- A damaged saved file is downloaded again.
+- Silent source: as in the Windows app (it shows "FALLBACK"), the update goes
+  on with a saved copy of that list and saves the partly new set. The command
+  prints `NET-003 Drought` and exits 2. `market_data.json` then has no
+  `timestamp`, so the next update does not take the data for recent.
+- Error: if the update stops with an error (for example a source does not
+  answer and there is no saved copy), no data file changes. It also prints
+  `NET-003` and exits 2.
+- Unknown price: the price sheet does not list every item, and `Data.cs` asks
+  for the others one by one. When a lookup fails or the item has no sale in 90
+  days, `Data.cs` sets 999 with no sales. This fork never shows that 999: the
+  item keeps its saved price, and with no saved price `market_data.json` gets
+  `"plat": -1`. The scan and the dashboard read a negative price as no price. A
+  saved 999 with no sales becomes -1 too. This differs from the Windows app,
+  which keeps 999.
+
 ### Game access
 
 What the scanner touches in Warframe's files, and what it never does:
@@ -375,7 +420,7 @@ What the scanner touches in Warframe's files, and what it never does:
   folders or in the Wine/Proton/CrossOver prefix. It never touches the game's
   process or memory, never sends input to the game, and never changes game
   files. It writes only its own app dir (`scans/`, `price_cache.json`,
-  `debug.log`).
+  `debug.log`, crash reports and the item data files).
 - Only the two trigger lines are used ("Got rewards", "Pause countdown done").
   `EE.log` also holds PC specs, the public IP address and the account e-mail,
   so no other line is printed, logged, or stored. The scanner prints only the
@@ -508,6 +553,8 @@ ERROR SYS-004 Keystone: Helper path is wrong — WFINFO_MAC_HELPER names a file 
   databases are stored under `<data dir>/WFInfo` (default: OS XDG config dir).
   No effect on macOS (the runner warns): .NET does not read `XDG_CONFIG_HOME`
   there.
+- `WFINFO_DATA_UPDATE` — `off` skips the item data update at the `--watch`
+  start. `--update-data` still updates.
 - `WFINFO_EE_LOG` — path to Warframe's `EE.log` for `--watch`; overrides the
   Steam/Proton prefix search (same as `--log`).
 - `WFINFO_OCR_ENGINE` — default for `--ocr`: `auto` (Vision on macOS when the

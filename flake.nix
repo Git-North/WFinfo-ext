@@ -221,11 +221,14 @@ ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (name: value: "export 
           meta.description = "Warframe Info automatic reward-screen scan (EE.log watch)";
         };
 
+        # Started through src/launch.ts, which gives the server only the
+        # permissions in src/lib/permissions.ts. The three flags here are the
+        # launcher's own; dev-all uses the same. [Claude Sonnet 5.5, 2026-11-30]
         dashboard = {
           type = "app";
           program = "${pkgs.writeShellScriptBin "wfinfo-dashboard" ''
             export PATH="${pkgs.lib.makeBinPath (dashboardTools pkgs)}:''${PATH:-}"
-            exec ${pkgs.deno}/bin/deno run -A ${self}/dashboard/src/main.ts "$@"
+            exec ${pkgs.deno}/bin/deno run --no-prompt --allow-env --allow-read --allow-run ${self}/dashboard/src/launch.ts "$@"
           ''}/bin/wfinfo-dashboard";
           meta.description = "Warframe Info dashboard (Deno + GOV.UK Frontend)";
         };
@@ -312,7 +315,7 @@ ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (name: value: "export 
               pids+=($!)
 
               echo "wfinfo-dev-all: frontend http://localhost:$PORT   (deno --watch)"
-              deno run -A --watch dashboard/src/main.ts &
+              deno run --no-prompt --allow-env --allow-read --allow-run dashboard/src/launch.ts --watch &
               pids+=($!)
 
               wait -n

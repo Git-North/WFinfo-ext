@@ -96,6 +96,8 @@ Run inside `nix develop`:
 - `dotnet run --project headless -- --theme-test <folder>` — theme runner.
 - `dotnet run --project headless -- --scan --no-notify` — reward-screen scan
   (grim capture + OCR + prices; writes `<app dir>/scans/latest.json`).
+- `dotnet run --project headless -- --update-data` — item data update (needs
+  the network; writes the data files in the app dir).
 - `nix run .#scan` — the same scan through the flake, for a window-manager
   hotkey (`--file <png>` prices an existing screenshot).
 - `nix run .#scan-watch` — automatic scanning: tail Warframe's `EE.log`

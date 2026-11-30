@@ -120,6 +120,18 @@ namespace WFInfo
                 return await RunSelfCheck(clean.Skip(1).ToArray()).ConfigureAwait(false);
             }
 
+            // Also as "--scan --update-data": the flake's scan app adds --scan itself.
+            if (first.Equals("--update-data", StringComparison.OrdinalIgnoreCase))
+            {
+                return await RunDataUpdate(clean.Skip(1).ToArray()).ConfigureAwait(false);
+            }
+
+            if (first.Equals("--scan", StringComparison.OrdinalIgnoreCase) && clean.Length > 1 &&
+                clean[1].Equals("--update-data", StringComparison.OrdinalIgnoreCase))
+            {
+                return await RunDataUpdate(clean.Skip(2).ToArray()).ConfigureAwait(false);
+            }
+
             if (first.Equals("--scan", StringComparison.OrdinalIgnoreCase))
             {
                 return await RunScan(clean.Skip(1).ToArray()).ConfigureAwait(false);
@@ -231,6 +243,52 @@ namespace WFInfo
         }
 
         /// <summary>
+        /// `--update-data [--force]`: download the item data, as the Windows
+        /// app does at its start (--force: its "Reload data" button). Exit 0
+        /// when done or already running, else 2 with a code.
+        /// [Claude Sonnet 5.5, 2026-11-30]
+        /// </summary>
+        private static async Task<int> RunDataUpdate(string[] args)
+        {
+            bool force = args.Length == 1 && args[0] == "--force";
+            if (args.Length > 0 && !force)
+            {
+                Console.Error.WriteLine("Usage: WFInfo.Headless --update-data [--force]");
+                return ExitFatal;
+            }
+            return await UpdateData(force).ConfigureAwait(false) ? ExitAllPassed : ExitFatal;
+        }
+
+        /// <summary>Runs one data update and prints how it ended; false when it failed.</summary>
+        private static async Task<bool> UpdateData(bool force)
+        {
+            try
+            {
+                ApplicationSettings.GlobalSettings.Locale = "en";
+                ApplicationSettings.GlobalSettings.Debug = false;
+                DataUpdateResult result = await DataUpdate.RunAsync(force).ConfigureAwait(false);
+                switch (result.Outcome)
+                {
+                    case DataUpdateOutcome.Done:
+                        Console.WriteLine("Data update complete: data from " + result.Detail);
+                        return true;
+                    case DataUpdateOutcome.Busy:
+                        Console.WriteLine(result.Detail);
+                        return true;
+                    default:
+                        ErrorConsole.Print("NET-003", result.Detail);
+                        WFInfoMain.AddLog("NET-003: " + result.Detail);
+                        return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorConsole.Fail(ex, "data-update");
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Reward-screen scan (`--scan`): capture the screen (or read a PNG), run
         /// the shared OCR pipeline over it, price every recognised part from the
         /// local price cache (filling it from warframe.market on demand), pick the
@@ -240,6 +298,7 @@ namespace WFInfo
         ///
         /// The cached market databases are read from disk instead of calling
         /// Data.Update(): a hotkey press must not wait for a network refresh.
+        /// Only the watch updates, once, before it starts to watch.
         /// </summary>
         private static async Task<int> RunScan(string[] args)
         {
@@ -274,6 +333,15 @@ namespace WFInfo
                 // WFInfo's own extraction: System.Drawing (libgdiplus) + Tesseract.
                 if (!MacNative.EnableGdiPlus()) return ExitFatal;
                 PrepareTesseract();
+            }
+
+            // As the Windows app: the data is updated before the watch is ready.
+            // A failure is printed with its code, and the files on disk are used.
+            // [Claude Sonnet 5.5, 2026-11-30]
+            if (options.Watch && !DataUpdate.SkippedAtStart)
+            {
+                Console.WriteLine("Updating the item data...");
+                await UpdateData(false).ConfigureAwait(false);
             }
 
             try
@@ -785,11 +853,13 @@ namespace WFInfo
             Console.WriteLine("  WFInfo.Headless --selfcheck [--ocr <engine>]        Verify the OCR engine end-to-end");
             Console.WriteLine("  WFInfo.Headless --scan [options]                    Reward-screen scan (see --scan --help)");
             Console.WriteLine("  WFInfo.Headless --scan --watch                      Scan automatically on every reward screen");
+            Console.WriteLine("  WFInfo.Headless --update-data [--force]             Download the item data (--force: reload all)");
             Console.WriteLine();
             Console.WriteLine("Environment:");
             Console.WriteLine("  WFINFO_NATIVE_LIBS  dir with libtesseract50.so + libleptonica-1.82.0.so");
             Console.WriteLine("  WFINFO_DATA_DIR     application-data root override (tessdata + market DBs)");
             Console.WriteLine("  WFINFO_OCR_ENGINE   default OCR engine: auto | vision | tesseract");
+            Console.WriteLine("  WFINFO_DATA_UPDATE  off: no item data update at the --watch start");
             Console.WriteLine("  WFINFO_VISION_DEVICE  Vision compute device: auto | ane | gpu | cpu (macOS)");
             Console.WriteLine("  WFINFO_MAC_HELPER   path of the wfinfo-mac helper (macOS; default next to the runner)");
             Console.WriteLine("  WFINFO_EE_LOG       EE.log path for --scan --watch");

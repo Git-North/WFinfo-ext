@@ -37,6 +37,9 @@ Tests next to dashboard sources (`dashboard/src/**/*_test.ts`) stay there.
   marker file in the folder. Mark a test that uses the app-data folder
   `[SandboxFact]` or `[MacSandboxFact]` and get the folder through `Sandbox`,
   which refuses a folder without the marker. A plain `dotnet test` skips them.
+- A watch updates the item data at its start. The .NET tests set
+  `WFINFO_DATA_UPDATE=off` for the whole run; a test of the update gives its own
+  stand-in HTTP handler.
 - Tests need no network, no game, and no Screen Recording permission. Live
   capture goes through a stand-in helper (`FakeCaptureHelper`); the overlay
   plugin is a stand-in on a temporary socket (`PluginSocket`), never the real

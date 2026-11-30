@@ -36,7 +36,10 @@ Deno.test("POST /scan/run answers with the command's code, else DSH-002", async 
     Deno.env.set("WFINFO_DATA_DIR", root);
     Deno.env.set("WFINFO_MAC_HELPER", `${root}/no-helper`);
     // The command prints what the file says and fails.
-    Deno.env.set("WFINFO_SCAN_CMD", `cat '${root}/output'; exit 1`);
+    Deno.env.set(
+      "WFINFO_SCAN_CMD",
+      JSON.stringify(["sh", "-c", `cat '${root}/output'; exit 1`]),
+    );
     const { handler } = await import("../../dashboard/src/main.ts");
     const run = async (output: string) => {
       await Deno.writeTextFile(`${root}/output`, output);
