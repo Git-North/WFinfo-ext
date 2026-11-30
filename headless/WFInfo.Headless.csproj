@@ -70,10 +70,9 @@
     capture, global hotkey) next to the runner. Other hosts skip this target.
   -->
   <PropertyGroup>
-    <!-- Why 26: on macOS 15 Vision's parallel text requests hung in CI (cause not
-         proven), and macOS 26 does not. swiftc ignores MACOSX_DEPLOYMENT_TARGET,
-         so the target triple carries the minimum. [Claude Opus 5.5, 2026-11-30] -->
-    <MacHelperMinimumOS>26.0</MacHelperMinimumOS>
+    <!-- RecognizeTextRequest (Swift Vision API) needs macOS 15. swiftc ignores
+         MACOSX_DEPLOYMENT_TARGET, so the target triple carries the minimum. -->
+    <MacHelperMinimumOS>15.0</MacHelperMinimumOS>
     <MacHelperArch Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">arm64</MacHelperArch>
     <MacHelperArch Condition="'$(MacHelperArch)' == ''">x86_64</MacHelperArch>
     <!-- Every native binary is put in place through this step: on macOS it

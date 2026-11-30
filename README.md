@@ -241,7 +241,7 @@ each push to `master`, on each pull request, and on manual start
 - For a self-hosted SonarQube Server, set the `SONAR_HOST_URL` variable and the
   `SONAR_TOKEN` secret.
 - The job runs on `ubuntu-latest`. If a `Package.swift` is under `headless/`, it
-  runs on `macos-26`.
+  runs on `macos-15`.
 - Do not add `sonar-project.properties`, because SonarScanner for .NET does not
   run with it. `.sonar-config.json` links the `sonar` CLI to the project.
 

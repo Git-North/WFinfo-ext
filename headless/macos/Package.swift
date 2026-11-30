@@ -6,7 +6,7 @@ import PackageDescription
 
 let package = Package(
     name: "wfinfo-mac",
-    platforms: [.macOS("26.0")], // macOS 15 hung in text recognition. [Claude Opus 5.5, 2026-11-30]
+    platforms: [.macOS("15.0")], // RecognizeTextRequest (Swift Vision API)
     targets: [
         .executableTarget(
             name: "wfinfo-mac",
