@@ -342,9 +342,15 @@ that no longer runs (a crash or `kill -9`), it unpins once, also with
 crash, the next watch unpins it once.
 
 With `--once` the watch does not pin, because it would unpin at once. A manual
-scan never pins, because nothing would unpin it. A failed call never fails a
+scan from the dashboard page never pins. A failed call never fails a
 scan: it is printed, logged, and added to that scan's notice (also on the
 scan's later deep record).
+
+A scan from `wfinfo-mac hotkey` (header `X-WFInfo-Trigger: hotkey`) that finds
+names pins too, for `overlayPinSeconds` in the settings file (default 15, 5-120;
+a bad value gives 15 and SET-001); each such scan starts the time again.
+The process `--scan --pin-hold`, started by the dashboard, owns that pin; it
+unpins at the time or when the dashboard stops, and the watch leaves it alone.
 
 ### Game access
 
