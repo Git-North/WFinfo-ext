@@ -235,7 +235,7 @@ nix run .#scan-watch -- --log /path/EE.log    # watch a specific log
 | `--once` | scan on the first trigger, then exit (implies `--watch`) |
 | `--log <path>` | EE.log to watch; default is the Steam/Proton prefix, else `$WFINFO_EE_LOG` |
 | `--wait <seconds>` | keep re-capturing until a part is recognised (default 10 in watch mode) |
-| `--cooldown <seconds>` | ignore further triggers for this long after a scan starts (default 5) |
+| `--cooldown <seconds>` | ignore further triggers for this long after a scan ends (default 5) |
 | `--two-pass` | macOS: fast pass, then deep pass on the same capture, for a manual scan |
 
 The engines, market sheet and price cache are built once at start-up, so a
